@@ -1076,9 +1076,9 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     // Streifen, in die Waze seine Hinweise legt, auch bei verschobener Einpassung
     const inPoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
     [{ scale: 116, x: 0, y: 0 }, { scale: 110, x: 12, y: -12 }, { scale: 122, x: -12, y: 12 }].forEach((fit) => {
-        const o = { fit }, L = Wg.layout(o), win = Gm.mapWindow(o);
-        ['plateS', 'plateK'].forEach((k) => {
-            const r = L[k];
+        const o = { fit }, L = Wg.layout(o), win = Gm.mapWindow(o), Ls = L.small;
+        [['plateS', L.plateS], ['plateK', L.plateK], ['plateS (Tempomat)', Ls.plateS]].forEach((kr) => {
+            const k = kr[0], r = kr[1];
             zonesNow().forEach((z) => assert(!overlap(r, z), k + ' über ' + z.name + ': ' + JSON.stringify(r)));
             Wg.WAZE_KEEP.forEach((z) => assert(!overlap(r, z), k + ' über den Hinweisen von Waze: ' + JSON.stringify(r) + ' ' + JSON.stringify(fit)));
             [[r.x - 8, r.y - 8], [r.x + r.w + 8, r.y - 8], [r.x - 8, r.y + r.h + 8], [r.x + r.w + 8, r.y + r.h + 8]].forEach((pt) => assert(inPoly(pt, win), k + ' ragt aus dem Kartenfenster (' + pt + ', ' + JSON.stringify(fit) + ')'));
@@ -1088,29 +1088,38 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
             assert(r.x >= pl.x && r.x + r.w <= pl.x + pl.w, k + ' breiter als seine Platte');
             if (pl === L.plateK) assert(r.y >= pl.y + 8 && r.y + r.h <= pl.y + pl.h - 8, k + ' ragt aus der Karte');
         });
-        // Ziffern (Oberlänge 140, 109 hoch von 169) ganz auf der Platte; km/h auf derselben Grundlinie
-        const base = L.speed.y + 140 * Wg.PX.speed / 169;
-        assert(base - 109 * Wg.PX.speed / 169 >= L.plateS.y + 4 && base <= L.plateS.y + L.plateS.h - 8, 'Ziffern nicht auf der Platte');
-        assert(Math.abs(L.unit.y + 23 * Wg.PX.unit / 28 - base) <= 1, 'km/h nicht auf der Grundlinie');
+        // Ziffern (Oberlänge 140, 109 hoch von 169) ganz auf der Platte; km/h auf derselben Grundlinie (groß und klein)
+        [[L, Wg.PX.speed, Wg.PX.unit], [Ls, Wg.PX.speedAcc, Wg.PX.unitAcc]].forEach((v) => {
+            const Q = v[0], base = Q.speed.y + 140 * v[1] / 169;
+            assert.deepStrictEqual([Q.speed.h, Q.unit.h], [v[1], v[2]]);
+            assert(Q.speed.x >= Q.plateS.x && Q.speed.x + Q.speed.w <= Q.plateS.x + Q.plateS.w && Q.unit.x + Q.unit.w <= Q.plateS.x + Q.plateS.w, 'Tempo breiter als seine Platte');
+            assert(base - 109 * v[1] / 169 >= Q.plateS.y + 4 && base <= Q.plateS.y + Q.plateS.h - 8, 'Ziffern nicht auf der Platte (' + v[1] + ' px)');
+            assert(Math.abs(Q.unit.y + 23 * v[2] / 28 - base) <= 1, 'km/h nicht auf der Grundlinie (' + v[1] + ' px)');
+        });
         assert(L.sub2.y >= L.sub.y + L.sub.h && L.foot.y >= L.sub2.y + L.sub2.h && L.bar.y >= L.foot.y + L.foot.h, 'Zeilen der Karte überlappen');
     });
-    // Standard: bis 1.9.0 stand das Tempo dort, wo BMW (und Cockpit+) es zeigt (334-630 x 318-426); seit 1.9.1 kleiner und
-    // tiefer: Ziffern und km/h zusammen mittig auf der Mitte des Tachos, darüber mittig der Tempomat, beides zusammen
-    // etwa mittig im Kartenfenster (wie die Infokarte gegenüber); die Karte spiegelgleich gegenüber
-    const L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } }), cL0 = Gm.fwd(Gm.C, 'L', { fit: { scale: 116, x: 0, y: 0 } });
-    assert(Wg.PX.speed <= 92 && Wg.PX.speed >= 80 && Wg.PX.unit <= 24, 'Tempo nicht kleiner: ' + Wg.PX.speed + '/' + Wg.PX.unit);
-    const blk = [L0.speed.x + L0.speed.w - Wg.digitsW(3), L0.unit.x + L0.unit.w - 4];
+    // Standard ohne Tempomat (bis 1.9.0, seit 1.9.4 wieder): groß dort, wo BMW (und Cockpit+) es zeigt (334-630 x
+    // 318-426, Ziffern rechtsbündig, km/h rechts daneben), die Karte spiegelgleich gegenüber
+    const L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } }), cL0 = Gm.fwd(Gm.C, 'L', { fit: { scale: 116, x: 0, y: 0 } }), S0 = L0.small;
+    assert.deepStrictEqual([Wg.PX.speed, Wg.PX.unit], [132, 28], 'ohne Tempomat nicht so groß wie bis 1.9.0');
+    assert(L0.unit.x + L0.unit.w <= 632 && L0.unit.x >= 540 && L0.speed.x + L0.speed.w >= 530 && L0.speed.x <= 400, 'Tempo nicht an BMWs Stelle: ' + JSON.stringify([L0.speed, L0.unit]));
+    assert(Math.abs(L0.speed.y + 140 * Wg.PX.speed / 169 - 401) <= 1, 'Grundlinie nicht bei y 401');
+    assert(Math.abs(L0.plateK.x - (1920 - (L0.plateS.x + L0.plateS.w))) <= 20, 'Karte nicht gegenüber dem Tempo');
+    // mit Tempomat (seit 1.9.1): kleiner und tiefer, Ziffern und km/h zusammen mittig auf der Mitte des Tachos, darüber
+    // mittig der Tempomat, beides zusammen etwa mittig im Kartenfenster (wie die Infokarte gegenüber)
+    assert(Wg.PX.speedAcc <= 92 && Wg.PX.speedAcc >= 80 && Wg.PX.unitAcc <= 24, 'Tempo mit Tempomat nicht kleiner: ' + Wg.PX.speedAcc + '/' + Wg.PX.unitAcc);
+    const blk = [S0.speed.x + S0.speed.w - Wg.digitsW(3, Wg.PX.speedAcc), S0.unit.x + S0.unit.w - 4];
     assert(Math.abs((blk[0] + blk[1]) / 2 - cL0[0]) <= 3, 'Tempo nicht mittig im Tacho: ' + blk + ' / ' + cL0[0]);
     assert(Math.abs(L0.accIcon.x + L0.accIcon.w / 2 - cL0[0]) <= 1, 'Tempomat nicht mittig über dem Tempo');
-    const st0 = [L0.accIcon.y, L0.plateS.y + L0.plateS.h], wy = Gm.mapWindow({ fit: { scale: 116, x: 0, y: 0 } }).map((q) => q[1]);
+    const st0 = [L0.accIcon.y, S0.plateS.y + S0.plateS.h], wy = Gm.mapWindow({ fit: { scale: 116, x: 0, y: 0 } }).map((q) => q[1]);
     assert(Math.abs((st0[0] + st0[1]) / 2 - (Math.min.apply(null, wy) + Math.max.apply(null, wy)) / 2) <= 12, 'Tempomat und Tempo nicht mittig im Fenster: ' + st0);
-    assert(L0.plateS.y > 340, 'Tempo nicht tiefer: ' + L0.plateS.y);
-    // spiegelgleich: die Mitten von Tempo und Karte (seit 1.9.1 ist die Platte des Tempos schmaler als die Karte)
-    assert(Math.abs(L0.plateK.x + L0.plateK.w / 2 - (1920 - (L0.plateS.x + L0.plateS.w / 2))) <= 20, 'Karte nicht gegenüber dem Tempo');
+    assert(S0.plateS.y > 340, 'Tempo nicht tiefer: ' + S0.plateS.y);
     // Platte des Tempos je Zahl der Ziffern: rechts fest, links 24 px vor der ersten Ziffer; 3 Ziffern = größte Platte
-    assert.deepStrictEqual(Wg.plateFor(L0, 3), { x: L0.plateS.x, y: L0.plateS.y, w: L0.plateS.w, h: L0.plateS.h });
-    const p1 = Wg.plateFor(L0, 1), p2 = Wg.plateFor(L0, 2);
-    assert(p1.x > p2.x && p2.x > L0.plateS.x && p1.x + p1.w === L0.plateS.x + L0.plateS.w, 'Platte wächst nicht mit den Ziffern');
+    [L0, S0].forEach((Q) => {
+        assert.deepStrictEqual(Wg.plateFor(Q, 3), { x: Q.plateS.x, y: Q.plateS.y, w: Q.plateS.w, h: Q.plateS.h });
+        const p1 = Wg.plateFor(Q, 1), p2 = Wg.plateFor(Q, 2);
+        assert(p1.x > p2.x && p2.x > Q.plateS.x && p1.x + p1.w === Q.plateS.x + Q.plateS.w, 'Platte wächst nicht mit den Ziffern');
+    });
     // Infokarte (seit 1.9.0): festes Rechteck, größer als bis 1.8 (256 x 212) und vor allem nach oben gewachsen; jeder
     // Inhalt passt hinein; Zeilen ohne Überlappung
     assert.deepStrictEqual([L0.plateK.w, L0.plateK.h], [Wg.BOX.w, Wg.BOX.h]);
@@ -1729,16 +1738,20 @@ check('Abstandstempomat (seit 1.8.6): FASuS immer abonniert, jede Änderung ohne
     new Acc({ log }).start();
     assert(!logs.some((l) => /^W /.test(l)), logs.filter((l) => /^W /.test(l)).join(' | '));
 });
-check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6), Protokollzeile kurz mit Wunschtempo vorn', () => {
+check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Logs 1.8.6 und 1.9.3), Protokollzeile kurz mit Wunschtempo vorn', () => {
     const A = require(path.join(APP, 'acc'));
-    // so kam es im Auto (QR-Log 1.8.6, 7.12.2026), dazu ein Wunschtempo
+    // so kam es im Auto (QR-Log 1.8.6, 7.12.2026), dazu ein Wunschtempo (120 km/h, wie das Auto es schickt: 2055)
     const car = (o) => Object.assign({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 17, aliveDisplayDriverAssistenceSystemLongitudinalGuidance: 3,
         displayXCC: 56, activeFunctionDriverAssistenceSystemLDM: 'XCC_AKTIV', displaySLD: 0, statusISA2: 'ISA_NICHT_AKTIV', displayGapChoiceMode: 'SIGNAL_UNBEFUELLT',
-        displayHDC: 'KEINE_HDC_MINUS_ANZEIGE', displayGapInformation: 'KEINE_ANZEIGE_DER_AI', displayGapChoice: 6, displayRequestSpeed: 10, valueRequestSpeed: 120 }, o || {});
-    assert.deepStrictEqual(A.decode(car()), { mode: 'acc', active: true, speed: 120, bars: 2, target: false });
-    // Abstandstaste: 6, 5, 4, 7 -> seit 1.9.1 2, 3, 4, 1 Striche (8 - Wert; 1.8.7 bis 1.9.0 Wert - 3, im Auto falsch)
-    assert.deepStrictEqual([6, 5, 4, 7].map((g) => A.decode(car({ displayGapChoice: g })).bars), [2, 3, 4, 1]);
-    assert.deepStrictEqual([0, 3, 8, null, 'x', 5.5].map(A.barsOf), [0, 0, 0, 0, 0, 0]);
+        displayHDC: 'KEINE_HDC_MINUS_ANZEIGE', displayGapInformation: 'KEINE_ANZEIGE_DER_AI', displayGapChoice: 6, displayRequestSpeed: 10, valueRequestSpeed: 2055 }, o || {});
+    assert.strictEqual(A.swapSpeed(120), 2055);
+    assert.deepStrictEqual(A.decode(car()), { mode: 'acc', active: true, speed: 120, bars: 3, target: false });
+    // Abstandstasten seit 1.9.4: Stufe mal 2, je Druck erst kurz + 1 (QR-Log 1.9.3, 11.12.2026, genau diese Folge); der
+    // Zwischenwert zählt schon zur neuen Stufe, die Striche springen also nicht hin und her
+    assert.deepStrictEqual([4, 3, 2, 3, 2, 5, 4, 7, 6, 5, 4, 7, 6, 5, 4].map((g) => A.decode(car({ displayGapChoice: g })).bars),
+        [2, 1, 1, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3, 2, 2]);
+    assert.deepStrictEqual([2, 4, 6, 8, 9].map(A.barsOf), [1, 2, 3, 4, 4]);
+    assert.deepStrictEqual([0, 1, 10, null, 'x', 5.5, -2].map(A.barsOf), [0, 0, 0, 0, 0, 0, 0]);
     // 48 mit displayRequestSpeed 6: unterbrochen (grau); 2104 beim Setzen und 60 in Fahrt: regelt
     assert.strictEqual(A.decode(car({ displayXCC: 48, displayRequestSpeed: 6 })).active, false);
     assert.strictEqual(A.decode(car({ displayXCC: 2104, displayRequestSpeed: 11 })).active, true);
@@ -1749,14 +1762,19 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6)
     assert.strictEqual(A.decode(car({ displayXCC: 0 })), null);
     assert.strictEqual(A.decode(null), null); assert.strictEqual(A.decode('x'), null);
     // Begrenzer
-    assert.deepStrictEqual(A.decode(car({ displayXCC: 0, activeFunctionDriverAssistenceSystemLDM: 'SLD_AKTIV', displaySLD: 8, statusISA2: 'ISA_AKTIV_MANUELL', displayGapChoice: 0, valueRequestSpeed: 80 })),
+    assert.deepStrictEqual(A.decode(car({ displayXCC: 0, activeFunctionDriverAssistenceSystemLDM: 'SLD_AKTIV', displaySLD: 8, statusISA2: 'ISA_AKTIV_MANUELL', displayGapChoice: 0, valueRequestSpeed: A.swapSpeed(80) })),
         { mode: 'lim', active: true, speed: 80, bars: 0, target: false });
-    // Wunschtempo nur, wenn es eins sein kann; sonst keine Zahl (und keine Marke)
-    [0, 3, 255, 1000, -5, '', null, undefined, 'abc'].forEach((v) => assert.strictEqual(A.decode(car({ valueRequestSpeed: v })).speed, null, 'Wunschtempo aus ' + v));
-    assert.strictEqual(A.decode(car({ valueRequestSpeed: '130' })).speed, 130);
+    // Wunschtempo seit 1.9.4 mit vertauschten Hälften, so kam es im Auto (QR-Log 1.9.3, 11.12.2026): ACC an bei 103,
+    // 108; an bei 105, unterbrochen, gesetzt 87, Wippe +1 (88), zum Zehner (90), zurück (80); an bei 91, 108; an bei 112, 111
+    assert.deepStrictEqual([1798, 3078, 2310, 1797, 2053, 2565, 5, 2821, 3078, 7, 3846].map((v) => A.decode(car({ valueRequestSpeed: v })).speed),
+        [103, 108, 105, 87, 88, 90, 80, 91, 108, 112, 111]);
+    [5, 30, 99, 160, 250].forEach((k) => assert.strictEqual(A.speedOf(A.swapSpeed(k)), k, 'hin und zurück ' + k));
+    // nur, wenn es eins sein kann; sonst keine Zahl (und keine Marke): 0 (aus), unter 5 oder über 250 km/h, mehr als 12 Bit
+    [0, 256, 0xFF0, 4096, 1798.5, -5, '', null, undefined, 'abc'].forEach((v) => assert.strictEqual(A.decode(car({ valueRequestSpeed: v })).speed, null, 'Wunschtempo aus ' + v));
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: '1798' })).speed, 103);
     // seit 1.9.1 auch als Struktur: ein Teil, der nach Tempo heißt, oder die einzige Zahl (ohne Zähler)
-    assert.strictEqual(A.decode(car({ valueRequestSpeed: { value: 110, unit: 'KMH' } })).speed, 110);
-    assert.strictEqual(A.decode(car({ valueRequestSpeed: { alive: 3, x: 90 } })).speed, 90);
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: { value: A.swapSpeed(110), unit: 'KMH' } })).speed, 110);
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: { alive: 3, x: A.swapSpeed(90) } })).speed, 90);
     assert.strictEqual(A.decode(car({ valueRequestSpeed: { a: 90, b: 100 } })).speed, null);
     // Fahrzeug davor: jeder Wert außer KEINE…/SIGNAL_UNBEFUELLT/RESERVIERT… (im Auto noch nicht gesehen)
     assert.strictEqual(A.decode(car({ displayGapInformation: 'ANZEIGE_DER_AI' })).target, true);
@@ -1770,22 +1788,22 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6)
     acc.start();
     h[A.FIELD](car());
     const line = logs.filter((l) => /^acc: \{/.test(l))[0];
-    assert(/^acc: \{"v":120,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,/.test(line), line);
-    assert(/ = ACC aktiv 120, 2 Striche$/.test(line), line);
+    assert(/^acc: \{"v":2055,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,/.test(line), line);
+    assert(/ = ACC aktiv 120, 3 Striche$/.test(line), line);
     assert(line.length <= A.LINE && ('18:24:50 ' + line).length <= 300, 'zu lang: ' + line.length);
     assert(!/cRC|alive/.test(line), 'Zähler im Protokoll');
     assert.deepStrictEqual(acc.state(), A.decode(car()));
     h[A.FIELD](car({ aliveDisplayDriverAssistenceSystemLongitudinalGuidance: 4 }));
     assert.strictEqual(seen.length, 1, 'nur der Zähler geändert, trotzdem gemeldet');
     h[A.FIELD](car({ displayXCC: 48, displayRequestSpeed: 6 }));
-    assert(/ = ACC unterbrochen 120, 2 Striche$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
-    h[A.FIELD](car({ displayXCC: 0, activeFunctionDriverAssistenceSystemLDM: 'SLD_AKTIV', displaySLD: 8, displayGapChoice: 0, valueRequestSpeed: 80 }));
+    assert(/ = ACC unterbrochen 120, 3 Striche$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
+    h[A.FIELD](car({ displayXCC: 0, activeFunctionDriverAssistenceSystemLDM: 'SLD_AKTIV', displaySLD: 8, displayGapChoice: 0, valueRequestSpeed: 5 }));
     assert(/ = Begrenzer 80$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
     assert.strictEqual(seen.length, 3); assert.strictEqual(seen[2].mode, 'lim');
     // ein langer, unbekannter Wert wird gekürzt, die Deutung bleibt dran
     h[A.FIELD](car({ extra: 'x'.repeat(600) }));
     const last = logs[logs.length - 1];
-    assert(last.length <= A.LINE && / = ACC aktiv 120, 2 Striche$/.test(last) && /…/.test(last), last);
+    assert(last.length <= A.LINE && / = ACC aktiv 120, 3 Striche$/.test(last) && /…/.test(last), last);
     assert(!logs.some((l) => /^W /.test(l)), logs.join(' | '));
 });
 check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streifen, Linie über dem Tempo, grau, LIM (das Wunschtempo am Tacho)', () => {
@@ -1810,13 +1828,15 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
     assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car); assert.strictEqual(uni('u_cf')[0], 1); assert.strictEqual(uni('u_bg')[0], 0.7);
     assert.deepStrictEqual(uni('u_lc', fxL), Wg.ACC_COL.line);
     // Lage: Auto über den Ziffern, die Linie auf der Oberkante der Platte; die Platte wächst nicht mehr; nichts in Wazes Streifen, in freien Zonen oder außerhalb des Kartenfensters (alle Einpassungen)
+    // seit 1.9.4 mit Tempomat das kleine Tempo (ohne ihn groß an BMWs Stelle)
     const P = k.wg.fx.plateS.r, L0 = Wg.layout(k.opts());
-    assert.strictEqual(P.h, L0.plateS.h, 'Platte gewachsen: ' + P.h);
+    assert.deepStrictEqual(P, Wg.plateFor(L0.small, 3), 'Platte nicht die kleine: ' + JSON.stringify(P));
+    assert(k.widgetState().small && k.wg.el.speed.d.h === Wg.PX.speedAcc, 'Tempo nicht klein');
     const inPoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
     [{ scale: 116, x: 0, y: 0 }, { scale: 110, x: 12, y: -12 }, { scale: 122, x: -12, y: 12 }].forEach((fit) => {
-        const L = Wg.layout({ fit }), win = Gm.mapWindow({ fit }), I = L.accIcon, S = L.plateS;
+        const L = Wg.layout({ fit }), win = Gm.mapWindow({ fit }), I = L.accIcon, S = L.small.plateS;
         assert(I.y + I.h <= S.y && I.y + I.h >= S.y - 8, 'Auto nicht direkt über der Platte ' + JSON.stringify(fit));
-        assert(I.x + I.w > L.speed.x + 40 && I.x < L.speed.x + L.speed.w - 60, 'Auto nicht über den Ziffern ' + JSON.stringify(fit));
+        assert(I.x + I.w > L.small.speed.x + 40 && I.x < L.small.speed.x + L.small.speed.w - 60, 'Auto nicht über den Ziffern ' + JSON.stringify(fit));
         assert(L.accLine.y <= S.y && L.accLine.y + L.accLine.h >= S.y && L.accLine.x >= S.x && L.accLine.x + L.accLine.w <= S.x + S.w, 'Linie');
         assert(Math.abs(I.x + I.w / 2 - (S.x + S.w / 2)) <= 6, 'Auto nicht mittig über der Platte ' + JSON.stringify(fit));
         assert(L.accSpeed === undefined, 'Wunschtempo noch neben dem Teppich');
@@ -1865,7 +1885,8 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
     x.acc = null; k.widgetsNow();
     st = k.widgetState();
     assert(!st.acc && !k.wg.vis.accIcon && !k.wg.vis.accLine && !k.wg.vis.accLim, 'Tempomat nicht weg');
-    assert.strictEqual(k.wg.fx.plateS.r.h, L0.plateS.h, 'Platte verändert');
+    assert.deepStrictEqual(k.wg.fx.plateS.r, Wg.plateFor(L0, 3), 'Platte nicht wieder groß');
+    assert(!st.small && k.wg.el.speed.d.h === Wg.PX.speed, 'Tempo nicht wieder groß');
     // Einstellung aus
     x.acc = ACC; k.opts = () => Object.assign({ rpmMax: 8, redline: 7, bg: false, emblem: true, fit: { scale: 116, x: 0, y: 0 } }, wo, { acc: 'off' }); k.widgetsNow();
     assert(!k.widgetState().acc, 'trotz Einstellung aus');
@@ -1886,6 +1907,64 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
         t[1].concat(['gl_FragColor', 'v_uv']).forEach((u) => assert(fs2.indexOf(u) >= 0, 'ohne ' + u));
         Wg.RESERVED.forEach((w) => assert(!word(fs2, w), 'benutzt ' + w));
     });
+});
+check('Tempo groß ohne Tempomat, klein mit ihm (seit 1.9.4): Ziffern, km/h und Platte gleiten hinüber, sofort beim Einblenden', () => {
+    const clk = { t: 9e6 };
+    const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false };
+    const x = { speed: 117, info: {}, acc: null };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'off', wPlate: 'soft' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    run(Wg.SHOW_MS + 200);
+    const L = Wg.layout(k.opts()), e = k.wg.el.speed, u = k.wg.el.unit, ps = k.wg.fx.plateS;
+    const sizes = (el) => cr.msgs.filter((m) => m.op === 'textStyle' && m.ref === el.ref && m.o.size !== undefined).map((m) => m.o.size);
+    const near = (a, b) => ['x', 'y', 'w', 'h'].every((q) => Math.abs(a[q] - b[q]) <= 1);
+    // ohne Tempomat: groß an BMWs Stelle, nie eine andere Größe geschickt
+    assert(!k.widgetState().small && near(e.d, L.speed) && near(u.d, L.unit) && near(ps.d, Wg.plateFor(L, 3)), 'nicht groß: ' + JSON.stringify([e.d, ps.d]));
+    assert.deepStrictEqual(sizes(e), []);
+    // Tempomat an: das Tempo gleitet klein unter ihn (dazwischen eine Zwischengröße), am Ende genau die kleine Lage
+    x.acc = ACC; k.widgetsNow();
+    assert(k.widgetState().small && k.widgetState().moving >= 3, 'gleitet nicht: ' + JSON.stringify(k.widgetState()));
+    run(Math.round(Wg.SIZE_MS / 2));
+    const mid = e.d.h;
+    assert(mid < Wg.PX.speed - 4 && mid > Wg.PX.speedAcc + 2, 'keine Zwischengröße: ' + mid);
+    assert(ps.d.y > L.plateS.y && ps.d.y < L.small.plateS.y, 'Platte nicht dazwischen');
+    // der Tempomat kommt erst, wenn das Tempo fast unten ist (sonst läge er kurz über den Ziffern)
+    assert.strictEqual(k.wg.opa.accIcon, 0, 'Tempomat schon da: ' + k.wg.opa.accIcon);
+    run(Wg.SIZE_MS);
+    assert(k.wg.opa.accIcon > 0, 'Tempomat kommt nicht');
+    assert(near(e.d, L.small.speed) && near(u.d, L.small.unit) && near(ps.d, Wg.plateFor(L.small, 3)), 'nicht klein: ' + JSON.stringify([e.d, u.d, ps.d]));
+    let v = sizes(e);
+    assert.strictEqual(v[v.length - 1], Wg.PX.speedAcc); assert(v.length >= 4, 'zu wenige Schritte: ' + v);
+    for (let i = 1; i < v.length; i++) assert(v[i] < v[i - 1], 'nicht fallend ' + v);
+    assert.strictEqual(sizes(u).pop(), Wg.PX.unitAcc);
+    run(Wg.SHOW_MS);
+    assert.strictEqual(k.wg.opa.accIcon, 1); assert.strictEqual(k.widgetState().moving, 0, 'läuft weiter');
+    // neue Zahl der Ziffern (unter 100 km/h): die kleine Platte schrumpft mit
+    x.speed = 80; k.widgetsNow(); run(Wg.GROW_MS + 100);
+    assert(near(ps.d, Wg.plateFor(L.small, 2)), 'Platte nicht auf zwei Ziffern (klein)');
+    // Begrenzer ohne Wunschtempo zeigt nichts: dann groß; Tempomat aus: zurück, wieder gleitend
+    x.acc = null; k.widgetsNow();
+    assert(!k.widgetState().small && k.widgetState().moving >= 3, 'gleitet nicht zurück');
+    run(Wg.SIZE_MS + 100);
+    assert(near(e.d, L.speed) && near(ps.d, Wg.plateFor(L, 2)), 'nicht wieder groß: ' + JSON.stringify([e.d, ps.d]));
+    assert.strictEqual(sizes(e).pop(), Wg.PX.speed);
+    x.acc = { mode: 'lim', active: true, speed: null, bars: 0, target: false }; k.widgetsNow();
+    assert(!k.widgetState().small, 'Begrenzer ohne Tempo macht das Tempo klein');
+    // Anzeigen weg, Tempomat an, wieder da: gleich klein, ohne Gleiten
+    k.wg.show(false, k.opts()); x.acc = ACC; k.wg.show(true, k.opts(), k._extra());
+    assert(k.widgetState().small && near(e.d, L.small.speed) && !k.wg.mo['t:speed'], 'nicht gleich klein nach dem Einblenden');
+    // ohne Übergänge (Einstellung direkt): sofort
+    const d = kombiWith(Object.assign({}, wo, { smooth: 'direct' }), clk, { extra: () => x });
+    d.k.show(true);
+    const cr2 = ClientMod.ClusterRender.last;
+    cr2.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr2.emit('hosting', 'map', { state: 'live' });
+    x.acc = null; d.k.widgetsNow(); x.acc = ACC; d.k.widgetsNow();
+    assert(d.k.widgetState().small && near(d.k.wg.el.speed.d, L.small.speed) && d.k.widgetState().moving === 0, 'nicht sofort');
 });
 check('Abstandsstufe gleitet (seit 1.9.2): Teppich und Auto weich zur neuen Stufe, neues Ziel von dort, sofort wenn verborgen', () => {
     const clk = { t: 9e6 };

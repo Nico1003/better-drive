@@ -106,7 +106,11 @@ const FONTS = {
     main: { name: 'bold', size: 32, chars: '' },
     label: { name: 'label', size: 24, chars: '' },
 };
-const PX = { speed: 90, unit: 24, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
+// Tempo: ohne Tempomat groß an BMWs Stelle (speed, unit; wie bis 1.9.0), mit Tempomat kleiner unter ihm (speedAcc,
+// unitAcc; seit 1.9.1, seit 1.9.4 nur noch dann)
+const PX = { speed: 132, unit: 28, speedAcc: 90, unitAcc: 24, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
+const SIZE_MS = 300;   // so lange gleitet das Tempo zwischen groß und klein, wenn der Tempomat kommt oder geht
+const ACC_WAIT = 0.6;  // der Tempomat blendet erst nach diesem Teil davon ein (dann ist das Tempo zu 94 % dort)
 // Reihenfolge der Karten beim Blättern mit der BC-Taste
 const ORDER = ['media', 'trip', 'temps', 'power', 'tpms'];
 const KW_PER_NM_RPM = 1 / 9549.3;
@@ -506,21 +510,24 @@ const FS_ACCLINE = HEAD.concat([
     '  gl_FragColor = vec4(u_lc.rgb, u_lc.a * a);',
     '}']).join('\n');
 
-/** Breite von n Ziffern (die breiteste Ziffer, damit die Platte beim Zählen nicht wackelt) */
-function digitsW(n) {
+/** Breite von n Ziffern in px Zeilenhöhe (Standard PX.speed; die breiteste Ziffer, damit die Platte beim Zählen nicht
+ * wackelt) */
+function digitsW(n, px) {
     const b = pack(FONTS.big);
     if (!b) return n * 49;
     let a = 0;
     for (let c = 48; c <= 57; c++) a = Math.max(a, b.adv[c] || 0);
-    return Math.ceil(n * a * PX.speed / b.line);
+    return Math.ceil(n * a * (px || PX.speed) / b.line);
 }
 /** Platte des Tempos für n Ziffern: rechts fest (hinter km/h), links 24 px vor der ersten Ziffer (seit 1.9.1 steht der
- * Tempomat darüber, die Platte wächst für ihn nicht mehr) */
+ * Tempomat darüber, die Platte wächst für ihn nicht mehr). L: layout() (groß) oder layout().small (mit Tempomat) */
 function plateFor(L, n) {
     const right = L.plateS.x + L.plateS.w;
-    const x = L.speed.x + L.speed.w - digitsW(n) - 24;
+    const x = L.speed.x + L.speed.w - digitsW(n, L.speed.h) - 24;
     return { x, y: L.plateS.y, w: right - x, h: L.plateS.h };
 }
+/** mit Tempomat? (wie _acc: der Begrenzer nur mit Wunschtempo) */
+const accOn = (a) => !!a && (a.mode === 'lim' ? a.speed !== null : true);
 /**
  * Höhe der Infokarte und Lage der Zeilen (ab Oberkante) je Inhalt: nur die Zeilen, die es gibt, die Spielzeit und der
  * Balken darunter; so bleibt keine Lücke (die Karte steht mittig neben dem Tempo). side: Zeilen, die neben dem Cover
@@ -563,37 +570,49 @@ function shape(c) {
 }
 /**
  * Lage aller Teile (Bildschirm), bezogen auf die Mitten der Instrumente (folgt der Einpassung; Abstände mit dem
- * Maßstab). Standard-Einpassung: Tempo bei x 386-630, y 302-430 (Grundlinie der Ziffern y 401, Ziffern rechtsbündig
- * bis x 557, km/h rechts daneben bis x 614 wie BMW bzw. Cockpit+: 334-630 x 318-426); die Platte reicht je nach Zahl
- * der Ziffern nach links (plateFor). Die Infokarte spiegelgleich gegenüber ab x 1286, ein festes Rechteck BOX (264 x 242, y 238-480),
- * der Inhalt (shape) mittig darin. Ziffern: num 150 in Zeilen von PX.speed (Oberlänge 140 von 169, die Ziffern 109 hoch).
+ * Maßstab). Standard-Einpassung: Tempo ohne Tempomat bei x 386-630, y 302-430 (Grundlinie der Ziffern y 401, Ziffern
+ * rechtsbündig bis x 557, km/h rechts daneben bis x 614 wie BMW bzw. Cockpit+: 334-630 x 318-426); mit Tempomat (small)
+ * kleiner und tiefer, mittig unter ihm. Die Platte reicht je nach Zahl der Ziffern nach links (plateFor). Die Infokarte
+ * gegenüber ab x 1286, ein festes Rechteck BOX (264 x 242, y 238-480), der Inhalt (shape) mittig darin. Ziffern: num 150
+ * in Zeilen von PX.speed bzw. PX.speedAcc (Oberlänge 140 von 169, die Ziffern 109 hoch).
  */
 function layout(o) {
     const tL = Gm.place('L', o), k = tL.s / Gm.FIT.s, r = Math.round;
     const cL = Gm.fwd(Gm.C, 'L', o), cR = Gm.fwd([Gm.mx(Gm.C[0]), Gm.C[1]], 'R', o);
     const lab = pack(FONTS.label);
-    const unitW = Math.ceil(lab ? width(lab, 'km/h', PX.unit) : 48);
-    // Tempo (seit 1.9.1 kleiner, 90 statt 132 px, und tiefer, mittig unter dem Tempomaten): Ziffern und km/h zusammen mittig auf der Mitte
-    // des Tachos (cL); die Grundlinie so tief, dass Tempomat und Tempo zusammen mittig im Kartenfenster stehen, das Auto
-    // ganz unter Wazes oberem Streifen, die Platte über dem unteren
-    const dW = digitsW(3), cx0 = r(cL[0]), digits = r(cx0 - (dW + 10 + unitW) / 2 + dW), right = digits + 10 + unitW + 16;
-    const up = r(0.75 * PX.speed), down = r(0.22 * PX.speed);
+    const unitW = (px) => Math.ceil(lab ? width(lab, 'km/h', px) : 48);
+    // Ziffern rechtsbündig bis digits, km/h 10 px dahinter, alles auf der Grundlinie base
+    const sp = (S, digits, base, px, upx, uw) => ({
+        plateS: S,
+        speed: { x: S.x + 8, y: r(base - 140 * px / 169), w: digits - S.x - 8, h: px },
+        unit: { x: digits + 10, y: base - Math.round(23 * upx / 28), w: uw + 4, h: upx },
+    });
+    // ohne Tempomat (wie bis 1.9.0, seit 1.9.4 wieder): groß dort, wo BMW (und Cockpit+) sein Tempo zeigt
+    const uW = unitW(PX.unit), right = r(cL[0] + 115 * k), base = r(cL[1] + 59 * k), digits = right - 16 - uW - 10;
+    const sx = digits - digitsW(3) - 24;
+    const big = sp({ x: sx, y: r(cL[1] - 40 * k), w: right - sx, h: 128 }, digits, base, PX.speed, PX.unit, uW);
+    // mit Tempomat (seit 1.9.1): kleiner und tiefer, Ziffern und km/h zusammen mittig auf der Mitte des Tachos (cL); die
+    // Grundlinie so tief, dass Tempomat und Tempo zusammen mittig im Kartenfenster stehen, das Auto ganz unter Wazes
+    // oberem Streifen, die Platte über dem unteren
+    const uWA = unitW(PX.unitAcc), dW = digitsW(3, PX.speedAcc), cx0 = r(cL[0]);
+    const dA = r(cx0 - (dW + 10 + uWA) / 2 + dW), rA = dA + 10 + uWA + 16;
+    const up = r(0.75 * PX.speedAcc), down = r(0.22 * PX.speedAcc);
     const bMin = WAZE_KEEP[0].y + WAZE_KEEP[0].h + 2 + ACC_ICON.h + 2 + up, bMax = WAZE_KEEP[1].y - 4 - down;
-    const base = Math.max(bMin, Math.min(r(cL[1] + 106 * k), bMax));
-    const sx = digits - dW - 24;
-    const S = { x: sx, y: base - up, w: right - sx, h: up + down };
+    const bA = Math.max(bMin, Math.min(r(cL[1] + 106 * k), bMax));
+    const sxA = dA - dW - 24;
+    const S = { x: sxA, y: bA - up, w: rA - sxA, h: up + down };
+    const small = sp(S, dA, bA, PX.speedAcc, PX.unitAcc, uWA);
     const cy = r(cR[1] + 24 * k);
     // Karte: festes Rechteck, nach oben gewachsen, zwischen Wazes Streifen oben und unten
     const kTop = Math.min(Math.max(cy - BOX.up, WAZE_KEEP[0].y + WAZE_KEEP[0].h + 2), WAZE_KEEP[1].y - 2 - BOX.h);
     const K = { x: r(cR[0] - 115 * k) - (BOX.w - 256) / 2, y: kTop, w: BOX.w, h: BOX.h, cy: kTop + BOX.h / 2 };
     const row = (dy, h) => ({ x: K.x + 18, y: K.y + dy, w: K.w - 36, h });
-    // Tempomat (seit 1.9.1 wie BMW): Auto und Teppich mittig über dem Tempo (auf der Mitte des Tachos), die Linie auf der
-    // Oberkante der Platte; das Wunschtempo steht am Tacho (cluster.js)
+    // Tempomat (seit 1.9.1 wie BMW): Auto und Teppich mittig über dem kleinen Tempo (auf der Mitte des Tachos), die Linie
+    // auf der Oberkante seiner Platte; das Wunschtempo steht am Tacho (cluster.js)
     const aI = { x: cx0 - ACC_ICON.w / 2, y: S.y - 2 - ACC_ICON.h, w: ACC_ICON.w, h: ACC_ICON.h };
     return {
-        plateS: S,
-        speed: { x: S.x + 8, y: r(base - 140 * PX.speed / 169), w: digits - S.x - 8, h: PX.speed },
-        unit: { x: digits + 10, y: base - Math.round(23 * PX.unit / 28), w: unitW + 4, h: PX.unit },
+        plateS: big.plateS, speed: big.speed, unit: big.unit,
+        small,
         plateK: K,
         head: row(16, PX.head),
         main: row(42, PX.main),
@@ -621,6 +640,7 @@ class Widgets {
         this.cr = cr; this.target = target; this.log = log; this.clock = clock || Date.now; this.timer = timer || null;
         this.mo = {}; this.moT = null; this.opa = {}; this.swapKey = null; this.first = false;
         this.bars = 0; this.barsAt = 0;   // Stufe des Teppichs (Ziel) und was gerade gezeigt wird (beim Gleiten dazwischen)
+        this.small = false;               // Tempo klein unter dem Tempomaten (sonst groß an BMWs Stelle)
         this.refs = []; this.el = {}; this.fx = {}; this.vis = {}; this.txt = {}; this.raw = {};
         this.on = false; this.spOn = false; this.live = null; this.speedAt = 0; this.speedN = null; this.bar = null; this.card = null;
         this.pick = null;        // mit der BC-Taste gewählte Karte (null: nach Einstellung)
@@ -667,7 +687,7 @@ class Widgets {
         if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_wh', [P.bar.w, P.bar.h]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, U_PROG, [0]); }
         const text = (name, font, r, align, color, max, spacing) => {
             const ref = cr.text({ target: T, klass: 'content', z: 2, x: r.x, y: r.y, w: r.w, h: r.h, font: f[font].ref, max, align, spacing: spacing || 0, size: r.h, color, text: '', visible: false, contend: true });
-            if (ref) { this.el[name] = { ref, font, r, color, align }; this.refs.push(ref); this.vis[name] = false; this.txt[name] = ''; }
+            if (ref) { this.el[name] = { ref, font, r, d: { x: r.x, y: r.y, w: r.w, h: r.h }, color, align }; this.refs.push(ref); this.vis[name] = false; this.txt[name] = ''; }
         };
         text('speed', 'big', P.speed, 'right', COL.text, 4);
         text('unit', 'label', P.unit, 'left', COL.dim, 8);
@@ -790,10 +810,10 @@ class Widgets {
         this.opa[name] = v;
         this.cr.set(r, { opacity: v });
     }
-    /** names blenden von from (oder dunkler, wenn sie gerade dunkler sind) in ms auf volle Deckkraft */
-    _fadeIn(names, from, ms) {
+    /** names blenden von from (oder dunkler, wenn sie gerade dunkler sind) in ms auf volle Deckkraft, nach delay ms */
+    _fadeIn(names, from, ms, delay) {
         if (!this.anim) return;
-        const now = this.clock();
+        const now = this.clock() + (delay || 0);
         names.forEach((n) => {
             if (!this._ref(n)) return;
             const a = Math.min(from, this.opa[n] === undefined ? 1 : this.opa[n]);
@@ -821,6 +841,39 @@ class Widgets {
         this.cr.set(fx.ref, ch);
         if ((ch.w !== undefined || ch.h !== undefined) && name !== 'cover' && name !== 'bar') this.cr.uniform(fx.ref, 'u_box', [q.w, q.h, (this.plate && this.plate.r) || 18]);
     }
+    /** Textebene des Tempos (Ziffern, km/h) auf r: Lage, Breite und Schriftgröße (r.h, ganze px; die Höhe der Ebene bleibt,
+     * die Schrift steht oben in ihr) */
+    _trect(name, r) {
+        const e = this.el[name];
+        if (!e) return;
+        const d = e.d, q = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, ch = {};
+        ['x', 'y', 'w'].forEach((k) => { if (d[k] !== q[k]) ch[k] = q[k]; });
+        if (d.h !== q.h) this.cr.textStyle(e.ref, { size: q.h });
+        if (Object.keys(ch).length) this.cr.set(e.ref, ch);
+        e.d = q;
+    }
+    /** Tempo groß (ohne Tempomat, an BMWs Stelle) oder klein unter dem Tempomaten (seit 1.9.4): Ziffern, km/h und Platte
+     * gleiten in SIZE_MS hinüber; verborgen, beim Einblenden oder ohne Übergänge sofort */
+    _speedSize(small) {
+        if (small === this.small) return;
+        this.small = small;
+        const L = small ? this.L.small : this.L, glide = this.anim && !this.first && !!this.vis.speed;
+        ['speed', 'unit'].forEach((n) => {
+            const e = this.el[n];
+            if (!e) return;
+            delete this.mo['t:' + n];
+            e.r = L[n];
+            if (glide) this.mo['t:' + n] = { kind: 't', name: n, a: Object.assign({}, e.d), b: L[n], at: this.clock(), ms: SIZE_MS };
+            else this._trect(n, L[n]);
+        });
+        const fx = this.fx.plateS;
+        if (fx) {
+            fx.r = plateFor(L, this.spLen);
+            if (glide) this._morph('plateS', fx.r, SIZE_MS);
+            else { delete this.mo['r:plateS']; this._rect('plateS', fx.r); }
+        }
+        if (glide) this._go();
+    }
     _go() {
         if (!this.moT && Object.keys(this.mo).length) this.moT = this.timer.every(() => { try { this._step(); } catch (e) { this._stopMo(); } }, STEP_MS);
     }
@@ -831,7 +884,10 @@ class Widgets {
             const m = this.mo[k], t = Math.min(1, Math.max(0, (now - m.at) / m.ms)), e = ease(t);
             if (m.kind === 'o') this._opaSet(m.name, t >= 1 ? 1 : m.a + (m.b - m.a) * e);
             else if (m.kind === 'u') this._barsSet(t >= 1 ? m.b : m.a + (m.b - m.a) * e);
-            else this._rect(m.name, t >= 1 ? m.b : { x: m.a.x + (m.b.x - m.a.x) * e, y: m.a.y + (m.b.y - m.a.y) * e, w: m.a.w + (m.b.w - m.a.w) * e, h: m.a.h + (m.b.h - m.a.h) * e });
+            else {
+                const q = t >= 1 ? m.b : { x: m.a.x + (m.b.x - m.a.x) * e, y: m.a.y + (m.b.y - m.a.y) * e, w: m.a.w + (m.b.w - m.a.w) * e, h: m.a.h + (m.b.h - m.a.h) * e };
+                if (m.kind === 't') this._trect(m.name, q); else this._rect(m.name, q);
+            }
             if (t >= 1) delete this.mo[k]; else left++;
         });
         if (!left && this.moT) { this.timer.stop(this.moT); this.moT = null; }
@@ -839,7 +895,7 @@ class Widgets {
     /** alle Übergänge an ihr Ende (Platten auf ihr Ziel; die Deckkraft setzt das nächste Einblenden neu) */
     _stopMo() {
         if (this.moT) { this.timer.stop(this.moT); this.moT = null; }
-        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); else if (m.kind === 'u') this._barsSet(m.b); });
+        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); else if (m.kind === 't') this._trect(m.name, m.b); else if (m.kind === 'u') this._barsSet(m.b); });
         this.mo = {};
     }
 
@@ -882,7 +938,7 @@ class Widgets {
      * und die Linie; Farben nur bei Änderung. Erscheint weich, geht sofort. Das Wunschtempo zeigt seit 1.9.1 der Tacho.
      */
     _acc(a) {
-        const on = !!a && (a.mode === 'lim' ? a.speed !== null : true);
+        const on = accOn(a);
         const was = !!this.acc, fade = on && !was && !this.first && this.anim, parts = ['accIcon', 'accLine', 'accLim'];
         if (fade) parts.forEach((k) => this._opaSet(k, 0));
         if (on) {
@@ -905,7 +961,8 @@ class Widgets {
             this.acc = null;
             parts.forEach((k) => this._vis(k, false));
         }
-        if (fade) this._fadeIn(parts, 0, SHOW_MS);
+        // gleitet das Tempo gerade klein, kommt der Tempomat erst, wenn es fast dort ist (sonst läge er kurz über den Ziffern)
+        if (fade) this._fadeIn(parts, 0, SHOW_MS, this.mo['t:speed'] ? ACC_WAIT * SIZE_MS : 0);
     }
     /** Abstandsstufe n (0..4): zwischen zwei Stufen gleiten Teppich und Auto weich hinüber (GAP_MS, wie bei BMW; das
      * Ziel kann sich dabei ändern, dann gleitet es von dort weiter), sonst (erste Stufe, ohne Übergänge, verborgen) sofort */
@@ -930,8 +987,8 @@ class Widgets {
         this.spLen = n;
         const fx = this.fx.plateS;
         if (!fx) return;
-        const r = plateFor(this.L, n);
-        if (r.x === fx.r.x && r.w === fx.r.w && r.h === fx.r.h) return;
+        const r = plateFor(this.small ? this.L.small : this.L, n);
+        if (r.x === fx.r.x && r.y === fx.r.y && r.w === fx.r.w && r.h === fx.r.h) return;
         fx.r = r;
         this._morph('plateS', r, GROW_MS);
     }
@@ -969,10 +1026,13 @@ class Widgets {
             this.spOn = sp;
             if (sp) { this.speedN = null; this.speed(typeof x.speed === 'number' ? x.speed : 0, true); spIn = !this.first; }
         } else if (sp && typeof x.speed === 'number') this.speed(x.speed, false);
+        // mit Tempomat klein unter ihm, sonst groß (seit 1.9.4; beim Einblenden gleich in der richtigen Größe)
+        const accA = sp && o.acc !== 'off' ? x.acc : null;
+        this._speedSize(accOn(accA));
         if (spIn && this.anim) ['speed', 'unit', 'plateS'].forEach((k) => this._opaSet(k, 0));
         this._vis('speed', sp); this._vis('unit', sp); this._vis('plateS', sp && this.plates);
         if (spIn) this._fadeIn(['speed', 'unit', 'plateS'], 0, SHOW_MS);
-        this._acc(sp && o.acc !== 'off' ? x.acc : null);
+        this._acc(accA);
         // BC-Taste: je neuem Druck eine Karte weiter (Drücke, während die Anzeigen weg waren, zählen nicht)
         const bc = x.info && typeof x.info.bc === 'number' ? x.info.bc : null;
         if (bc !== null && this.bcSeen === null) this.bcSeen = bc;
@@ -1091,7 +1151,7 @@ class Widgets {
     /** für Simulator und Tests: was zu sehen ist */
     state() {
         const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
-            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt } : null,
+            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt } : null, small: this.small,
             power: this.pw && this.vis.pwBars ? { kw: this.pw.k, nm: this.pw.n, peakKw: this.pw.pk, peakNm: this.pw.pn, sent: this.pw.sent } : null,
             tyres: this.vis.tpCar ? this.tpKey : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
@@ -1106,4 +1166,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SIZE_MS, accOn, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

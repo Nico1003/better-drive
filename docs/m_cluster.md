@@ -537,7 +537,7 @@ die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an si
 | Installiert | Karte vom Handy | im Kombi |
 |---|---|---|
 | normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540, weicher; **ohne Zuschnitt** (Statuszeile „ohne Zuschnitt: Werkzeuge der M Kombi fehlen“), die Karte liegt dann auch außen um die Instrumente |
-| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1001, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
+| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1003, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
 
 Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
 Kombi (1632x720)“).
@@ -550,10 +550,18 @@ Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertn
   Fläche der Karte, gibt deren Deckkraft; Shader zur Laufzeit aus den unveränderten Original-Shadern abgeleitet);
   meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.9.4 → 0.9.1004).
 - **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
-  Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.16.1 → 0.16.1001, braucht unseren
+  Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.16.3 → 0.16.1003, braucht unseren
   Cluster-Renderer.
-- **Stand:** seit 11.12.2026 Original `1ab584a` (Cluster-Renderer 0.9.4, Maps on cluster 0.16.1; vorher `067c04a`
-  mit 0.9.3 / 0.15.2, davor `547f0e2` mit 0.8.25 / 0.14.31). Die App Maps on cluster aus dem offiziellen Store
+- **Stand:** seit 12.12.2026 Original `b2472d1` (Cluster-Renderer 0.9.4, Maps on cluster 0.16.3; vorher `1ab584a`
+  mit 0.9.4 / 0.16.1, davor `067c04a` mit 0.9.3 / 0.15.2, davor `547f0e2` mit 0.8.25 / 0.14.31).
+  Neu im Original seit `1ab584a` (Maps on cluster 0.16.2/0.16.3): CarPlay und Android Auto bitten das Handy, die
+  Karte fürs Kombi mit höchstens 30 statt 60 Bildern je Sekunde zu schicken. Sie teilt sich das WLAN mit dem Ton des
+  Handys; mit der Karte im Kombi stockte die Musik (Issue robertnisipeanu/idrive-apps#378; bei uns stockte sie ebenso,
+  ohne dass Sound Drive Aussetzer zählte). Unsere Karte ist mit 1632 × 720 gut doppelt so groß wie die des Originals,
+  darum zählt das bei uns besonders. Wirkt nach dem nächsten Start von CarPlay bzw. Android Auto. Dazu ein Bericht
+  des Patch-Zustands im Arbeitsspeicher für die anonyme Nutzungsstatistik des Stores und ein kürzeres Warten beim
+  Ausschalten. Unsere Änderungen greifen unverändert (`patch_tools.js` ohne Fehler; `patchd.js` hat das Original
+  geändert, unsere Stelle darin passt weiter). Die App Maps on cluster aus dem offiziellen Store
   (0.7.0, jetzt 0.7.1) verlangt das Werkzeug ab 0.15.0, darum muss unser Stand mitziehen. Beim Nachziehen auf
   `1ab584a` hat das Original keine der Dateien geändert, an denen unsere Änderungen greifen.
   Neu im Original seit `067c04a`: der Renderer zeigt BMWs Kartenplatz wieder, wenn das Kombi ihn ausgeblendet hat,
@@ -608,12 +616,14 @@ Wie bei Cockpit+ über der Karte zeichnet die App auf Wunsch eigene Anzeigen ins
 Werte aus `apps/m_cluster/info.js`), dort, wo BMW selbst sie hat (Lage wie bei Cockpit+, das sie im Auto vermessen
 hat):
 
-- **Digitaltempo mit km/h** innen im Tacho: Ziffern rechtsbündig, km/h rechts daneben. Bis 1.9.0 groß (132 px) dort,
-  wo BMW sein eigenes Digitaltempo zeigt (Ziffern bis x 557, Grundlinie y 401); seit 1.9.1 kleiner (90 px, km/h 24 px)
-  und tiefer, Ziffern und km/h zusammen mittig auf der Mitte des Tachos (Standard-Einpassung: Ziffern bis x 540,
-  Grundlinie y 448, Platte 415–607 × 380–468), damit darüber der Tempomat mittig Platz hat und beides zusammen mittig im Kartenfenster
-  steht, auf gleicher Höhe wie die Infokarte gegenüber. Die Stelle ist fest, auch ohne Tempomat. Die Platte dahinter
-  wächst mit der Zahl der Ziffern nach links. **Nur über der Karte**: ohne Karte zeigt BMW sein eigenes Digitaltempo an
+- **Digitaltempo mit km/h** innen im Tacho: Ziffern rechtsbündig, km/h rechts daneben. Ohne Tempomat groß (132 px,
+  km/h 28 px) dort, wo BMW sein eigenes Digitaltempo zeigt (Ziffern bis x 557, Grundlinie y 401), wie bis 1.9.0 und
+  seit 1.9.4 wieder. Mit Tempomat (seit 1.9.1; 1.9.1 bis 1.9.3 auch ohne ihn) kleiner (90 px, km/h 24 px) und tiefer,
+  Ziffern und km/h zusammen mittig auf der Mitte des Tachos (Standard-Einpassung: Ziffern bis x 540, Grundlinie y 448,
+  Platte 415–607 × 380–468), damit darüber der Tempomat mittig Platz hat und beides zusammen mittig im Kartenfenster
+  steht, auf gleicher Höhe wie die Infokarte gegenüber. Kommt oder geht der Tempomat, gleiten Ziffern, km/h und Platte
+  in 300 ms in die andere Größe (`SIZE_MS`; die Schriftgröße in ganzen px je Schritt, 30-mal je Sekunde); beim
+  Einblenden und mit der Einstellung „direkt“ sofort. Die Platte dahinter wächst mit der Zahl der Ziffern nach links. **Nur über der Karte**: ohne Karte zeigt BMW sein eigenes Digitaltempo an
   derselben Stelle, dann bleibt das der App weg (es stünde sonst doppelt da);
 - gegenüber im Drehzahlmesser eine **Infokarte** (Einstellung „Infokarte rechts“). Seit 1.9.0 ist sie ein festes
   Rechteck von 264 × 242 px für jede Karte (bis 1.8 höchstens 256 × 212 und so hoch wie ihr Inhalt), vor allem nach
@@ -828,15 +838,16 @@ lange Speicherauszüge über viele Zeilen, die das QR-Log auslässt; sie füllte
 letzten drei Zeilen übrig blieben. Seit 1.9.1 liest es 512 kB (`kit/runtime/qrlog.js`, `TAIL_BYTES`); die Seiten
 bleiben höchstens 8.
 
-Die Fahrt mit 1.8.6 (QR-Log 7.12.2026: ACC ein, Abstand verstellt, unterbrochen, Begrenzer, aus) zeigte die Werte:
+Die Fahrten mit 1.8.6 (QR-Log 7.12.2026: ACC ein, Abstand verstellt, unterbrochen, Begrenzer, aus) und 1.9.3 (QR-Log
+11.12.2026: viermal ACC ein, Wunschtempo und Abstand verstellt) zeigten die Werte:
 
 | Teil | im Auto gesehen | gedeutet (`acc.decode`) |
 |---|---|---|
 | `activeFunctionDriverAssistenceSystemLDM` | `XCC_AKTIV`, `SLD_AKTIV`, `KEINE_LAENGSDYNAMIKFUNKTION_AKTIV` | ACC / Begrenzer / aus |
 | `displayXCC` | 56; 48 kurz vor dem Ausschalten; 60 einmal in Fahrt; 2104 (= 2048 + 56) beim Setzen; 0 | Bit 8: regelt (fehlt bei 48: unterbrochen); 0: aus |
-| `displayGapChoice` | 6, 5, 4, 7, 6 beim Drücken der Abstandstaste; 0 bei Begrenzer und aus | seit 1.9.1 Striche = 8 − Wert (4 = 4 Striche, 7 = 1 Strich); 1.8.7 bis 1.9.0 Wert − 3, im Auto liefen die Striche damit beim Umschalten gegen BMWs Anzeige |
+| `displayGapChoice` | 1.8.6: 6, 5, 4, 7, 6; 1.9.3: 4, 3, 2, 3, 2, 5, 4, 7, 6, 5, 4, 7, 6, 5, 4 beim Drücken der Abstandstasten, der ungerade Wert jeweils nur kurz vor dem geraden; auf 2 änderte ein Druck nichts; 0 bei Begrenzer und aus | seit 1.9.4 Striche = halber Wert, abgerundet (2 = 1 Strich, 8 = 4 Striche; der kurze Wert + 1 zählt schon zur neuen Stufe). Dass 6 drei Striche sind: am 7.12. blieb 6 stehen, BMWs Anzeige zeigte am 8.12. drei (Foto). 1.8.7 bis 1.9.0 rechneten Wert − 3, 1.9.1 bis 1.9.3 8 − Wert: beides falsch, der kurze Wert galt als eigene Stufe |
 | `displayRequestSpeed` | 10 meist, 11 kurz beim Verstellen, 6 zusammen mit `displayXCC` 48 | 6: Wunschtempo grau |
-| `valueRequestSpeed` | im QR-Log abgeschnitten (Zeilen höchstens 300 Zeichen) | als km/h gelesen, 5…250, sonst keine Zahl; seit 1.9.1 auch aus einer Struktur (Teil `value`/`speed`… oder die einzige Zahl darin) |
+| `valueRequestSpeed` | 1.8.6 abgeschnitten; 1.9.3: 1798, 3078, 2310, 1797, 2053, 2565, 5, 2821, 3078, 7, 3846; 0 aus | die km/h mit vertauschten Hälften: Bit 8…11 sind die unteren 4 Bit, Bit 0…7 die oberen (1798 = 0x706 → 0x67 = 103 km/h). Die Wippe belegt es: +1 km/h = +256, zum nächsten Zehner 88 → 90, zurück auf 80 = 5 (über 4096 hinaus). Seit 1.9.4 so gelesen (103, 108, 105, 87, 88, 90, 80, 91, 108, 112, 111), 5…250, sonst keine Zahl; 1.8.7 bis 1.9.3 lasen den Wert als km/h (meist keine Zahl, 5 und 7 als 5 und 7 km/h); seit 1.9.1 auch aus einer Struktur |
 | `displayGapInformation` | immer `KEINE_ANZEIGE_DER_AI` | jeder andere Wert (außer `SIGNAL_UNBEFUELLT`, `RESERVIERT…`): Fahrzeug davor |
 | `displaySLD`, `statusISA2` | 8 und `ISA_AKTIV_MANUELL` mit dem Begrenzer | (nur im Protokoll) |
 | `displayGapChoiceMode`, `displayHDC` | immer `SIGNAL_UNBEFUELLT`, `KEINE_HDC_MINUS_ANZEIGE` | (nur im Protokoll) |
@@ -897,26 +908,36 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **Werkzeuge auf `b2472d1` (Maps on cluster 0.16.1003):** ob die CarPlay-Musik mit der Karte im Kombi nicht
+  mehr stockt (Handy schickt die Karte mit höchstens 30 Bildern je Sekunde; nach dem Update CarPlay einmal neu
+  verbinden oder das Head Unit neu starten).
 - **Werkzeuge auf `1ab584a` (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1001):** ob die Karte nach einem
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.4, Wunschtempo und Abstandsstriche:** das Wunschtempo ist aus der Wippe sicher abgeleitet (siehe die Tabelle
+  oben); ob Zahl und Strich am Tacho jetzt BMWs Wunschtempo zeigen, nur im Simulator gesehen. Unsicher ist die Richtung
+  der Striche: 2 ist ein Ende, belegt ist aber nur über die Fahrt vom 7.12. und das Foto vom 8.12., dass 6 drei Striche
+  sind (falls der Abstand dazwischen verstellt wurde, wäre es umgekehrt: 2 = 4 Striche). Bitte im Auto: ACC ein, den
+  Abstand ganz klein und ganz groß stellen und BMWs und unsere Striche vergleichen.
 - **1.9.3, Gleiten des Wunschtempos am Tacho:** dafür gehen 30-mal je Sekunde `u_acc`, bei Bedarf `u_hd0`…`u_hl1`
   und die Lage der Textebene an den Renderer; ob Strich und Zahl im Auto gleichmäßig zusammen gleiten.
 - **1.9.2, Gleiten der Abstandsstufe:** die App schickt dafür 30-mal je Sekunde einen Zwischenwert von `u_bars` (wie
   beim Wachsen der Platte); ob der Renderer das im Auto ohne Ruckeln zeigt.
-- **1.9.1, Abstandsstriche:** die Zuordnung ist umgedreht (8 − Wert) nach der Rückmeldung, dass die Striche beim
-  Umschalten nicht zu BMWs Anzeige passten; aus dem QR-Log allein ließ sich die Richtung nicht ablesen (6, 5, 4, 7, 6
-  beim Drücken). Bitte im Auto vergleichen: ACC ein, Abstandstaste mehrmals drücken, BMWs und unsere Streifen.
-- **1.9.1, Tempo kleiner und tiefer:** ob BMWs eigenes Digitaltempo an der alten Stelle (Grundlinie y 401) ganz unter
-  der Karte bleibt (die Karte deckt dort, im Simulator ja) und ob 90 px im Auto gut lesbar sind.
+- **1.9.4, Tempo groß ohne Tempomat:** das Gleiten zwischen groß und klein schickt je Schritt eine neue Schriftgröße
+  (`textStyle size`) an die Ziffern und km/h; bisher änderte die App eine Schriftgröße nur einmal (langer Titel). Ob der
+  Renderer das im Auto ohne Flackern zeigt.
+- **1.9.1, Tempo kleiner und tiefer (seit 1.9.4 nur mit Tempomat):** ob BMWs eigenes Digitaltempo an der alten Stelle
+  (Grundlinie y 401) ganz unter der Karte bleibt (die Karte deckt dort, im Simulator ja) und ob 90 px im Auto gut
+  lesbar sind.
 - **1.9.1, Wunschtempo am Tacho:** die Schrift der Skalenziffern als Schrift einer Textebene (`mfont.atlas`) war im
   Auto bisher nie in Gebrauch, nur im Simulator gesehen; ebenso das Ausblenden der verdeckten Skalenziffer samt Linie
   (Shader, im Simulator per WebGL). Bitte im Auto: ACC ein, Wunschtempo verstellen (etwa 108, 120, 130).
 - **1.9.1, Tempomat wie BMW und Strich am Tacho:** nur im Simulator gesehen (Shader dort per WebGL kompiliert); ob Auto
   und Streifen im Kombi scharf genug und gut lesbar über Wazes heller Karte sind, und ob das Bild oben links im
   Kartenfenster frei von Wazes eigenen Hinweisen bleibt. Der Strich erscheint nur, wenn `valueRequestSpeed` ein
-  Wunschtempo liefert (im Auto weiter unbestätigt, im QR-Log steht es in den Zeilen „acc: {"v":…“ vorn).
+  Wunschtempo liefert (seit 1.9.4 richtig gelesen, siehe die Tabelle oben; im QR-Log steht der Rohwert in den Zeilen
+  „acc: {"v":…“ vorn, das gelesene Tempo am Ende).
 - **1.9.1, QR-Log und Reifensuche:** ob mit 512 kB jetzt die Zeilen „acc-werte“ und „reifen-suche“ ankommen und wie lange
   das Erzeugen der Seiten auf dem Head Unit dauert.
 - **1.9.0, Warmlauf:** ob die Öltemperatur im G42 schon kurz nach dem Start kommt (sonst bleibt der Bereich bis dahin
@@ -927,7 +948,8 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 - **1.9.0, Leistung:** ob `FES.statusActualValueTorque2` im G42 kommt und mit ×0,5 −1023,5 stimmt (Skalierung aus dem
   Kit, im Auto mit dieser App nicht gesehen); die Karte erscheint nur mit Drehmoment. Ob die Bänder im Kombi so
   flüssig laufen wie im Simulator (dort bis 30 Bilder je Sekunde für die Füllung) und ob das Signal oft genug kommt.
-- **1.8.7, Abstandstempomat:** ob `valueRequestSpeed` wirklich das Wunschtempo in km/h ist (im QR-Log 1.8.6
+- **1.8.7, Abstandstempomat:** ob `valueRequestSpeed` wirklich das Wunschtempo in km/h ist (seit 1.9.4 geklärt: ja, mit
+  vertauschten Hälften; im QR-Log 1.8.6
   abgeschnitten; das Protokoll von 1.8.7 zeigt es vorn); welcher Wert von `displayGapInformation` „Fahrzeug davor“
   meldet (in der Fahrt mit 1.8.6 nie ein anderer als `KEINE_ANZEIGE_DER_AI`; vielleicht steckt es in `displayXCC`, das
   einmal 60 statt 56 war); ob die Marke im Auto an der richtigen Stelle steht (Annahme: BMW regelt auf das angezeigte
@@ -1083,7 +1105,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
 | `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“), 20 s nach dem Start und alle 30 min |
-| `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.1 = 8 − Wert) |
+| `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.4 = halber Wert, Wunschtempo `speedOf` seit 1.9.4 mit vertauschten Hälften) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |

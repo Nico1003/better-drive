@@ -231,9 +231,9 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.9.3 |
+| M Kombi (App) | 1.9.4 |
 | Cluster-Renderer (M Kombi) | 0.9.1004 |
-| Maps on cluster (M Kombi) | 0.16.1001 |
+| Maps on cluster (M Kombi) | 0.16.1003 |
 | Fahrstil-Coach (App) | 1.0.3 |
 
 **Sound Drive 1.2.2:** Zurück auf den Stand von 1.1.3, nur die Pegelkarte aus 1.2.0 bleibt (Leerlauf leise, Teillast
@@ -241,11 +241,21 @@ zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
 
-**Kombi-Werkzeuge 0.9.1004 / 0.16.1001** (Cluster-Renderer / Maps on cluster der M Kombi, Original `1ab584a`):
-die Karte bleibt nach einem Neustart des Head Units nicht mehr schwarz, und Maps on cluster nimmt den Abbiegehinweis
+**Kombi-Werkzeuge 0.9.1004 / 0.16.1003** (Cluster-Renderer / Maps on cluster der M Kombi, Original `b2472d1`):
+gegen stockende CarPlay-Musik schickt das Handy die Karte fürs Kombi nur noch mit höchstens 30 statt 60 Bildern je
+Sekunde (die Karte teilt sich das WLAN mit dem Ton; bei unserer größeren Karte zählt das doppelt; Maps on cluster 0.16.2,
+wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt nach einem Neustart des Head Units nicht mehr schwarz, und Maps on cluster nimmt den Abbiegehinweis
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.4:** Wunschtempo und Abstandsstriche des Tempomaten nach dem QR-Log vom 11.12.: das Auto schickt das
+Wunschtempo mit vertauschten Hälften (1798 heißt 103 km/h), die App las es bisher als km/h und zeigte darum meist keine
+Zahl. Die Abstandsstufe kommt als doppelter Wert, beim Drücken kurz um eins höher; die App hielt den kurzen Wert für eine
+eigene Stufe. Jetzt zeigen Zahl, grüner Strich und Streifen die Werte aus dem Log. Unsicher ist noch die Richtung der
+Striche (ob der kleinste Wert ein oder vier Striche sind). Das Digitaltempo ist nur noch mit Tempomat klein; ohne ihn
+steht es wieder groß an BMWs Stelle wie bis 1.9.0, und beim Ein- und Ausschalten gleitet es weich hinüber. Die
+Beschreibung beim Herunterladen im Auto ist kurz (290 statt 2100 Zeichen). Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.3:** auch der grüne Strich und die Zahl des Wunschtempos am Tacho gleiten beim Verstellen weich zur
 neuen Stelle, statt zu springen; die Zahl zeigt dabei gleich das neue Tempo. Im Auto noch nicht geprüft.

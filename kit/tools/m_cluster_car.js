@@ -179,6 +179,7 @@ const Ui = require(path.join(APP, 'ui'));
 const Modes = require(path.join(APP, 'modes'));
 const Gm = require(path.join(APP, 'geometry'));
 const Emblem = require(path.join(APP, 'emblem'));
+const AccMod = require(path.join(APP, 'acc'));
 const { Canvas } = require(path.join(ROOT, 'kit', 'runtime', 'canvas'));
 const Sim = require(path.join(ROOT, 'kit', 'runtime', 'sim'));
 
@@ -235,10 +236,12 @@ const driveSim = new Sim();
 function sendFes() { const h = sig('de.bmw.infotainment.drivingexcitement.FES').statusFESVehicleDynamicSwitchHMI; if (h) h({ actualValueModeDrivingExperience: FES_RAW[car.fes] }); }
 function sendEngine() { const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusVehiclePartType; if (h) h({ typeEngine: ENGINE_RAW[car.engine] }); }
 function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').VehicleCondition; if (h) h({ statusConditionVehicle: car.on ? 'FAHREN' : 'PARKEN_BN_IO' }); }
-/* Abstandstempomat wie im Auto (QR-Log 1.8.6): FASuS displayDriverAssistenceSystemLongitudinalGuidance; "Fahrzeug davor"
- * ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI). Abstandsstufe seit 1.9.1 als
- * displayGapChoice = 8 - Striche (acc.js); die Taste zählt den Wert herunter wie im Auto (6, 5, 4, 7, ...) */
-let accAlive = 0;
+/* Abstandstempomat wie im Auto (QR-Logs 1.8.6 und 1.9.3): FASuS displayDriverAssistenceSystemLongitudinalGuidance;
+ * "Fahrzeug davor" ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI). Seit 1.9.4 wie das Auto:
+ * Wunschtempo mit vertauschten Hälften (acc.js swapSpeed), Abstandsstufe als displayGapChoice = Striche * 2, beim Drücken
+ * erst kurz + 1 (ACC_FLASH_MS) */
+const ACC_FLASH_MS = 150;
+let accAlive = 0, accFlash = false, accFlashT = null;
 function sendAcc() {
     const h = sig('de.bmw.infotainment.fasus.FASuS').displayDriverAssistenceSystemLongitudinalGuidance, a = car.acc;
     if (!h) return;
@@ -250,7 +253,15 @@ function sendAcc() {
         displaySLD: a.mode === 'lim' ? 8 : 0, statusISA2: a.mode === 'lim' ? 'ISA_AKTIV_MANUELL' : 'ISA_NICHT_AKTIV',
         displayGapChoiceMode: 'SIGNAL_UNBEFUELLT', displayHDC: 'KEINE_HDC_MINUS_ANZEIGE',
         displayGapInformation: xcc && a.target ? 'ANZEIGE_DER_AI' : 'KEINE_ANZEIGE_DER_AI',
-        displayGapChoice: xcc ? 8 - a.bars : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10, valueRequestSpeed: a.speed });
+        displayGapChoice: xcc ? a.bars * 2 + (accFlash ? 1 : 0) : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10,
+        valueRequestSpeed: a.mode === 'off' ? 0 : AccMod.swapSpeed(a.speed) });
+}
+/** Abstandstaste: neue Stufe, erst mit dem kurzen Zwischenwert (+ 1), dann ohne */
+function pressAccGap() {
+    car.acc.bars = car.acc.bars < 4 ? car.acc.bars + 1 : 1;
+    accFlash = true; sendAcc();
+    if (accFlashT) clearTimeout(accFlashT);
+    accFlashT = setTimeout(() => { accFlashT = null; accFlash = false; sendAcc(); }, ACC_FLASH_MS);
 }
 function sendCc() { const h = sig('de.bmw.infotainment.checkcontrol.CheckControlMaster').basicList; if (h) h({ list: car.cc.map((c) => ({ ccmId: c.id, activeState: 'AKTIV' })) }); }
 /* Zusatzwerte wie das Auto sie meldet (Rohwerte; die App rechnet um) */
@@ -479,12 +490,11 @@ function action(a) {
             else if (v === 'cover') { car.media.cover = !car.media.cover; sendCover(car.media.i); }
             break;
         case 'bc': pressBc(); break;
-        // Abstandstempomat: Zustand, Wunschtempo ±10 (wie BMWs Wippe), Abstandstaste (seit 1.9.1: Striche 1, 2, 3, 4, 1, ...;
-        // der Wert zählt herunter wie im Auto),
-        // Fahrzeug davor
+        // Abstandstempomat: Zustand, Wunschtempo ±10 (wie BMWs Wippe), Abstandstaste (Striche 1, 2, 3, 4, 1, ...; im Auto
+        // zwei Tasten, näher und weiter), Fahrzeug davor
         case 'acc': car.acc.mode = v; sendAcc(); break;
         case 'accSpeed': car.acc.speed = Math.max(30, Math.min(210, car.acc.speed + Number(v))); sendAcc(); break;
-        case 'accGap': car.acc.bars = car.acc.bars < 4 ? car.acc.bars + 1 : 1; sendAcc(); break;
+        case 'accGap': pressAccGap(); break;
         case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
         // Warmlauf (seit 1.9.0): Öl ganz kalt (Kaltstart) oder warm

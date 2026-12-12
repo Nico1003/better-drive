@@ -12,16 +12,20 @@
  *   displayXCC                               56 ACC an, 48 kurz vor dem Ausschalten (zugleich displayRequestSpeed 6:
  *                                            unterbrochen, Wunschtempo grau), 60 einmal in Fahrt, 2104 (= 2048 + 56) beim
  *                                            Setzen/Wiederaufnehmen, 0 aus. Als Bits gelesen: 8 = aktiv (fehlt bei 48)
- *   displayGapChoice                         6, 5, 4, 7, 6 beim Drücken der Abstandstaste (4 Stufen, Werte 4..7; der Wert
- *                                            zählt je Druck herunter und springt von 4 auf 7). Seit 1.9.1 Striche = 8 - Wert
- *                                            (4 = 4 Striche, 7 = 1 Strich): 1.8.7 bis 1.9.0 rechneten Wert - 3, und im Auto
- *                                            liefen die Striche beim Umschalten gegen BMWs Anzeige (Rückmeldung 8.12.2026);
- *                                            0 bei Begrenzer und aus
+ *   displayGapChoice                         die Abstandsstufe mal 2: 2, 4, 6, 8 = 1..4 Striche (seit 1.9.4). Je Tastendruck
+ *                                            kommt erst kurz der Wert + 1 (QR-Log 1.9.3, 11.12.2026: 4, 3, 2, 3, 2, 5, 4, 7,
+ *                                            6, 5, 4, ...; 1.8.6: 6, 5, 4, 7, 6), auf 2 änderte ein Druck nichts (das Ende).
+ *                                            Striche = halber Wert, abgerundet. Dass 6 drei Striche sind: am 7.12. blieb 6
+ *                                            stehen, BMWs Anzeige zeigte am 8.12. drei (Foto); im Auto noch nicht bestätigt.
+ *                                            1.8.7 bis 1.9.0 rechneten Wert - 3, 1.9.1 bis 1.9.3 8 - Wert (beides falsch,
+ *                                            der kurze Zwischenwert galt als eigene Stufe); 0 bei Begrenzer und aus
  *   displayRequestSpeed                      10 meist, 11 kurz beim Verstellen, 6 unterbrochen (grau)
- *   valueRequestSpeed                        das Wunschtempo; im QR-Log 1.8.6 abgeschnitten (Zeilen höchstens 300 Zeichen),
- *                                            darum seit 1.8.7 kürzere Zeilen mit dem Wert vorn. Gelesen als km/h (5..250),
- *                                            im Auto noch nicht bestätigt; seit 1.9.1 auch als Struktur mit einer Zahl darin
- *                                            (etwa { value: 120 }), falls der Katalog es so meint
+ *   valueRequestSpeed                        das Wunschtempo in km/h, aber mit vertauschten Hälften (QR-Log 1.9.3, 11.12.2026):
+ *                                            die unteren 4 Bit stehen in Bit 8..11, die oberen in Bit 0..7. 1798 = 0x706 ist
+ *                                            0x67 = 103 km/h. Belegt durch die Wippe: +1 km/h = +256 (1797, 2053), zum
+ *                                            nächsten Zehner 88 -> 90 (2565), zurück auf 80 = 5 (2565 - 10 * 256, über 4096
+ *                                            hinaus). 1.8.7 bis 1.9.3 lasen den Wert als km/h: meist keine Zahl, 5 und 7
+ *                                            als 5 und 7 km/h. Seit 1.9.1 auch als Struktur mit einer Zahl darin
  *   displayGapInformation                    immer KEINE_ANZEIGE_DER_AI (kein Fahrzeug davor erkannt, oder das Signal meint
  *                                            etwas anderes): jeder andere Wert gilt als "Fahrzeug davor" (Auto grün)
  *   displaySLD, displayHDC, statusISA2,      Begrenzer (8 im Begrenzerbetrieb), Bergabfahrhilfe, Tempolimit-Assistent
@@ -55,7 +59,8 @@ const SHORT = [
 const XCC_ACTIVE = 8;               // Bit in displayXCC: ACC regelt (fehlt beim Unterbrechen)
 const REQ_GREY = 6;                 // displayRequestSpeed: Wunschtempo grau (unterbrochen)
 const SPEED_MIN = 5, SPEED_MAX = 250;
-const GAP_MIN = 4, GAP_MAX = 7;     // displayGapChoice der vier Stufen: Striche = GAP_MAX + 1 - Wert
+const SPEED_RAW = 0xFFF;            // valueRequestSpeed: 12 Bit, die km/h mit vertauschten Hälften (siehe oben)
+const GAP_MIN = 2, GAP_MAX = 9;     // displayGapChoice: Stufe mal 2 (2, 4, 6, 8), dazu kurz + 1 beim Drücken
 const NO_TARGET = /^(KEINE|SIGNAL_UNBEFUELLT|RESERVIERT)/;
 
 /** der Wert ohne Prüfsumme und Zähler, mit kurzen Namen (bekannte zuerst), als kurzer Text */
@@ -70,6 +75,10 @@ function compact(v) {
 }
 
 const num = (x) => (typeof x === 'number' && isFinite(x) ? x : typeof x === 'string' && /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : null);
+/** Rohwert von valueRequestSpeed -> km/h: die 12 Bit um 4 nach links gedreht (0x706 -> 0x067 = 103) */
+const unswap = (n) => ((n << 4) & SPEED_RAW) | (n >> 8);
+/** und zurück (für den Simulator und die Prüfungen): km/h -> Rohwert wie vom Auto */
+const swapSpeed = (s) => ((s & 0xF) << 8) | ((s >> 4) & 0xFF);
 /** Wunschtempo (km/h) oder null, wenn der Wert keins ist; eine Struktur: ihr Teil value/speed/... oder ihre einzige Zahl */
 function speedOf(v) {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -77,13 +86,16 @@ function speedOf(v) {
         const nums = k.filter((x) => num(v[x]) !== null && !NOISE.test(x));
         v = named.length ? v[named[0]] : nums.length === 1 ? v[nums[0]] : null;
     }
-    const s = num(v);
-    return s !== null && s >= SPEED_MIN && s <= SPEED_MAX ? Math.round(s) : null;
+    const n = num(v);
+    if (n === null || n !== Math.floor(n) || n < 0 || n > SPEED_RAW) return null;
+    const s = unswap(n);
+    return s >= SPEED_MIN && s <= SPEED_MAX ? s : null;
 }
-/** Striche der Abstandsstufe (1..4) aus displayGapChoice, 0 ohne Stufe */
+/** Striche der Abstandsstufe (1..4) aus displayGapChoice, 0 ohne Stufe; der kurze Zwischenwert (ungerade) zählt schon zur
+ *  neuen Stufe */
 function barsOf(v) {
     const g = num(v);
-    return g !== null && g === Math.floor(g) && g >= GAP_MIN && g <= GAP_MAX ? GAP_MAX + 1 - g : 0;
+    return g !== null && g === Math.floor(g) && g >= GAP_MIN && g <= GAP_MAX ? Math.floor(g / 2) : 0;
 }
 
 /**
@@ -160,4 +172,4 @@ class Acc {
     state() { return this.st; }
 }
 
-module.exports = { Acc, IF, FIELD, compact, decode, describe, speedOf, barsOf, SHORT, LINE, MAX_LOG };
+module.exports = { Acc, IF, FIELD, compact, decode, describe, speedOf, barsOf, swapSpeed, SHORT, LINE, MAX_LOG };
