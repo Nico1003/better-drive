@@ -1,9 +1,9 @@
 {
   "id": "iconix-audiod",
   "kind": "tool",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "title": "Sound Drive Audio",
-  "description": "Experimenteller Audio-Dienst für die App Sound Drive: erzeugt den Motor-Sound und gibt ihn über SmartX-Kanäle (Audiomanager-Weg der App) oder ALSA aus.",
+  "description": "Audio-Dienst für Sound Drive: erzeugt den Motorsound und spielt ihn über die Fahrzeuglautsprecher.",
   "mguHmi": ["ID7", "ID8"],
   "optional": true,
   "uninstallable": true,

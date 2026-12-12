@@ -1,15 +1,15 @@
 {
   "id": "iconix_sounds",
   "title": "Sound Drive",
-  "description": "Virtueller Motorsound abhängig von Drehzahl und Last: Power Four, Supra, Flat Four, Flat Six, Rally Five, Muscle V8, Track V10 und Grand V12. Ton über die Fahrzeuglautsprecher (Audiomanager + SmartX), startet mit dem Auto. Braucht das Tool Sound Drive Audio.",
-  "version": "1.2.2",
+  "description": "Motorsound über die Fahrzeuglautsprecher, passend zu Drehzahl und Last, mit acht Sounds. Braucht das Tool Sound Drive Audio.",
+  "version": "1.2.3",
   "vendor": "custom",
   "loggingId": "ICXS",
   "iconGlyph": "engine",
   "mguHmi": ["ID7", "ID8"],
   "autostart": true,
   "requires": {
-    "iconix-audiod": "1.2.2"
+    "iconix-audiod": "1.2.3"
   },
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": {
