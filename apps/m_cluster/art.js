@@ -62,6 +62,25 @@ function insidePoly(p, poly) {
     }
     return c;
 }
+/** insidePoly für viele Punkte im selben Vieleck: die Kanten nach ganzen Zeilen vorsortiert, je Punkt nur die seiner
+ * Zeile (dieselbe Prüfung, dasselbe Ergebnis; seit 1.9.5) */
+function insideTest(poly) {
+    const rows = {};
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if (a[1] === b[1]) continue;
+        for (let r = Math.floor(Math.min(a[1], b[1])); r <= Math.floor(Math.max(a[1], b[1])); r++) (rows[r] || (rows[r] = [])).push(a, b);
+    }
+    return (p) => {
+        const E = rows[Math.floor(p[1])];
+        let c = false;
+        if (E) for (let i = 0; i < E.length; i += 2) {
+            const a = E[i], b = E[i + 1];
+            if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+        }
+        return c;
+    };
+}
 function distLine(p, pts) {
     let m = Infinity;
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -79,7 +98,8 @@ function shadeRuns(side) {
     const base = Gm.offset(Gm.outlineM(side).slice(2), Gm.RIM);           // Innenlinie (gespiegelte Koordinaten)
     const face = Gm.facePoly(side).map(T), rim = [[860, 562]].concat(face.slice(1, -1)), cover = Gm.coverM(side);
     // sichtbar nur im deckenden Teil: in der Kontur und außerhalb der Fläche oder in ihrem Rand von FACE_INSET px
-    const shown = (p) => insidePoly(p, cover) && (!insidePoly(p, face) || distLine(p, rim) <= FACE_INSET - 1);
+    const inCover = insideTest(cover), inFace = insideTest(face);
+    const shown = (p) => inCover(p) && (!inFace(p) || distLine(p, rim) <= FACE_INSET - 1);
     const out = [];
     SHADE.forEach((st) => {
         let run = null, runV = -1;
@@ -122,24 +142,35 @@ function panelGrey(p, dRim, dEdge) {
 function panelRim(side) { const face = Gm.facePoly(side); return [Gm.S([860, 562], side)].concat(face.slice(1, -1), [Gm.S([900, face[face.length - 1][1]], side)]); }
 function panelBevel(side) { return Gm.panelEdge(side).slice(1); }
 /** in die Maske (Canvas in Bildschirmpixeln, Rechteck R); zeilenweise: Innen aus den Schnittpunkten der Zeile, Abstände
- * nur zu den Kanten, die der Zeile nahe genug kommen (sonst zählt nur, dass sie weit weg sind) */
+ * nur zu den Kanten, die der Zeile nahe genug kommen (sonst zählt nur, dass sie weit weg sind). Je Kante steht ihre
+ * Richtung und waagrechte Ausdehnung schon bereit (x0..x1): liegt ein Punkt waagrecht weiter als far daneben, ist sie
+ * weiter weg als far und zählt nicht (seit 1.9.5; so rechnet jedes Pixel nur die Kanten in seiner Nähe, im Auto waren
+ * es nach einem Update 10-12 s für alle Bilder) */
+function seg(a, b, reach) {
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    return { a, b, vx, vy, l2: vx * vx + vy * vy || 1, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]) - reach, y1: Math.max(a[1], b[1]) + reach };
+}
 function segs(pts, reach) {
     const out = [];
-    for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i], b = pts[i + 1];
-        out.push({ a, b, y0: Math.min(a[1], b[1]) - reach, y1: Math.max(a[1], b[1]) + reach });
-    }
+    for (let i = 0; i + 1 < pts.length; i++) out.push(seg(pts[i], pts[i + 1], reach));
     return out;
 }
-function distSegs(p, list, far) {
-    let m = far;
+/** kleinster Abstand von (x, y) zu den Kanten list, höchstens far (Quadrate verglichen, eine Wurzel am Ende: Math.hypot
+ * ist in Node 8 langsam) */
+function distAt(x, y, list, far) {
+    const f2 = far * far;
+    let m2 = f2;
     for (let i = 0; i < list.length; i++) {
-        const a = list[i].a, b = list[i].b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
-        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
-        m = Math.min(m, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t));
+        const s = list[i];
+        if (x < s.x0 - far || x > s.x1 + far) continue;
+        const ax = x - s.a[0], ay = y - s.a[1];
+        const t = Math.max(0, Math.min(1, (ax * s.vx + ay * s.vy) / s.l2));
+        const dx = ax - s.vx * t, dy = ay - s.vy * t, d2 = dx * dx + dy * dy;
+        if (d2 < m2) m2 = d2;
     }
-    return m;
+    return m2 < f2 ? Math.sqrt(m2) : far;
 }
+function distSegs(p, list, far) { return distAt(p[0], p[1], list, far); }
 function panelMask(cv, side, o, R) {
     const t = Gm.place(side, o), poly = Gm.panel(side);
     const rimS = segs(panelRim(side), PANEL.rim1 + 1), edgeS = segs(panelBevel(side), PANEL.bevelW + 2);
@@ -226,14 +257,17 @@ function veil(side, opts) {
         for (let k = 0; k + 1 < xs.length; k += 2) {
             const xa = Math.max(0, Math.ceil(xs[k] * t.s + t.tx - R.x - 0.5)), xb = Math.min(R.w - 1, Math.floor(xs[k + 1] * t.s + t.tx - R.x - 0.5));
             for (let x = xa; x <= xb; x++) {
-                // vier Unterabtastungen quer: die Stufe bei hold kantengeglättet
-                const xc = (x + R.x + 0.5 - t.tx) / t.s, h = 0.25 / t.s;
+                // vier Unterabtastungen quer: die Stufe bei hold kantengeglättet. Liegen sie alle sicher hinter dem Schatten
+                // (oder alle in hold), reicht der Abstand der Mitte: keine weicht um mehr als 1,5 h von ihm ab
+                const xc = (x + R.x + 0.5 - t.tx) / t.s, h = 0.25 / t.s, dc = distAt(xc, py, rimRow, reach);
                 let v = 0;
-                for (let q = -1.5; q <= 1.5; q += 1) v += veilAt(distSegs([xc + q * h, py], rimRow, reach));
+                if (dc - 1.5 * h >= VEIL.hold + VEIL.fade) v = 0;
+                else if (dc + 1.5 * h <= VEIL.hold) v = 4;
+                else for (let q = -1.5; q <= 1.5; q += 1) v += veilAt(distAt(xc + q * h, py, rimRow, reach));
                 // außerhalb des Kartenfensters deckend (dort ist keine Karte, nur BMW darunter)
                 const op = Math.max(v / 4, 1 - mapCover(mm, x + R.x + 0.5, y + R.y + 0.5));
                 // schwarz (0..254), außer deckend am Rand zum Ring, wo das Schattenband liegt (255: wie gezeichnet)
-                px[y * R.w + x] = op >= 1 && distSegs([xc, py], rimRow, reach) < FACE_INSET ? 255 : Math.min(254, Math.round(254 * op));
+                px[y * R.w + x] = op >= 1 && dc < FACE_INSET ? 255 : Math.min(254, Math.round(254 * op));
                 inPanel[y * R.w + x] = 1;
             }
         }
@@ -273,7 +307,7 @@ function mapMasks(opts) {
     const M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
     const E = mapEdges(o), ds = Gm.place('L', o).s;   // Bildschirm -> Zeichenkoordinaten
     const far = (VEIL.hold + VEIL.fade) * ds + BACK.soft + 3;
-    const list = E.edges.map((e) => ({ a: e.a, b: e.b, y0: Math.min(e.a[1], e.b[1]) - far, y1: Math.max(e.a[1], e.b[1]) + far }));
+    const list = E.edges.map((e) => seg(e.a, e.b, far));
     const map = Buffer.alloc(W * H), back = Buffer.alloc(W * H), win = E.win;
     for (let j = 0; j < H; j++) {
         const sy = M.y + (j + 0.5) * k, row = list.filter((e) => sy >= e.y0 && sy <= e.y1), xs = [];
@@ -286,13 +320,7 @@ function mapMasks(opts) {
         for (let i = 0; i < W; i++) {
             const px = M.x + (i + 0.5) * k;
             while (c < xs.length && xs[c] <= px) c++;
-            const inside = (c & 1) === 1;
-            let d = far;
-            for (let e = 0; e < row.length; e++) {
-                const s = row[e], a = s.a, b = s.b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
-                const t = Math.max(0, Math.min(1, ((px - a[0]) * vx + (sy - a[1]) * vy) / l2));
-                d = Math.min(d, Math.hypot(px - a[0] - vx * t, sy - a[1] - vy * t));
-            }
+            const inside = (c & 1) === 1, d = distAt(px, sy, row, far);
             map[j * W + i] = inside ? Math.round(255 * (1 - veilAt(d / ds))) : 0;
             back[j * W + i] = inside ? 255 : Math.round(255 * Math.max(0, 1 - d / BACK.soft));
         }
@@ -498,4 +526,4 @@ function mask(side, opts) {
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, veil, speedLine, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { distAt, segs, insidePoly, insideTest, draw, mask, veil, speedLine, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

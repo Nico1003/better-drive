@@ -216,6 +216,10 @@ Die Skala richtet sich nach dem Motor:
     los, bricht er sofort ab; tritt die M-Anzeige zurück, endet alles sofort mit ihr.
   - Einstellbar: Logo und Zeigerausschlag, nur Logo, aus. Der Knopf **Startanimation zeigen** spielt sie von Hand im
     Kombi, wenn es die M-Anzeige zeigt. Von selbst kommt sie nur, wenn die M-Anzeige mindestens eine Minute weg war.
+  - Ihre 27 Bilder des Logos rechnet die App seit 1.9.5 gleich nach dem Anlegen, solange die M-Anzeige verborgen ist
+    (einmal je Start der App, nur wenn die Startanimation an ist). Bis 1.9.4 rechnete sie sie erst beim Start der
+    Animation, nachdem deren Uhr schon lief: am PC 34 ms, im Auto grob 0,7 s, um die Zeigerausschlag und Logo beim
+    ersten Mal zu spät begannen (gut die Hälfte fehlte). Jetzt läuft die Uhr erst, wenn die Bilder da sind.
 - eine eigene **Seitenfläche** innen in jedem Instrument (seit 1.4.4, `art.js`, Form `geometry.panel`): dunkelgrau,
   nach unten etwas heller, zum Ring hin weich ins Schwarz auslaufend, an der schrägen Kante zur Mitte eine hellere
   Fase wie bei BMW. Sie liegt genau über BMWs eigener Fläche (deren Kante aus den Fotos vermessen, `meas.js
@@ -341,6 +345,15 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
   mehr“). Jetzt legt die App alles 1,5 s nach dem Start verborgen an, und die Texturen liegen im Datenordner
   (`fields/`, höchstens 12 Dateien; neu gerechnet nur nach einem Update der Zeichnung oder mit anderer Skala/Lage). Im
   Log steht „Bilder 4 gespeichert, 0 neu gerechnet“.
+- **Schneller gerechnet (seit 1.9.5):** Nach einem Update der Zeichnung rechnete das Auto alle neun Bilder 10–12 s lang
+  (QR-Logs 1.7.3, 1.8.4, 1.8.5: „Ebenen angelegt (10272 ms, … 9 neu gerechnet)“), und so lange stand die App
+  (Bildschirm, Signale). Am meisten kosteten die Abstände zu den Kanten (Kartenfenster, Rand der Seitenfläche): jedes
+  Pixel rechnete sie zu allen Kanten seiner Zeile mit `Math.hypot`, in Node 8 langsam. Jetzt nur zu den Kanten, die ihm
+  waagrecht nahe genug kommen, mit Quadraten und einer Wurzel am Ende (`art.distAt`); weit hinter dem Schatten der
+  Seitenfläche reicht der Abstand der Pixelmitte statt vier Unterabtastungen; Vielecke füllen und prüfen (`kit/canvas`
+  `fillPolys`, `art.insideTest`) mit nach Zeilen vorsortierten Kanten. Am PC 430 → 216 ms für alle neun Bilder,
+  Pixel für Pixel gleich (geprüft über die Prüfsummen aller Bilder und gegen die einfache Rechnung). Im Auto
+  vermutlich etwa die Hälfte; zu sehen beim ersten Start nach dem Update in derselben Zeile im Log.
 - Einmal beim Anlegen vorberechnet (`fields.js`), eingepasst und in Bildschirmauflösung: je Seite statische Zeichnung,
   Band in voller Länge als Graustufen-Texturen (je 760 × 705 Byte; seit 1.4.3 zwei statt drei je Seite). Der
   Shader (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet Zeiger, rote Linie am Bandrand
@@ -832,6 +845,14 @@ Lauf, und schreibt kurz: „acc-werte: …“ (`accscan.values`, höchstens 40 Z
 GapVehicleAhead verweisen, nur Kurznamen und Teile bzw. Werte der Aufzählung, also auch, welche Werte
 `displayGapInformation` haben kann (offen: welcher „Fahrzeug davor“ meldet); danach die Reifensuche.
 
+**Seit 1.9.5 nur einmal je Katalog:** Ein Lauf über die 4,7 MB dauert am PC gut 0,2 s (künstlicher Katalog derselben
+Größe), im Auto also einige Sekunden, in denen die App steht: bis 1.9.4 alle 30 min, auch während der Fahrt (Zeiger
+bleiben stehen und springen dann). Der Katalog ändert sich nur mit einem Update des Head Units. Jetzt sucht
+`accscan.searchOnce` einmal, frühestens 20 s nach dem Start und nur im Stand (bis 3 km/h, sonst alle 10 s wieder
+gefragt), und legt die Zeilen im Datenordner ab (`katalog_suche.json`), gültig, solange Größe und Zeit des Katalogs
+und `accscan.js` gleich sind. Danach kommen die gemerkten Zeilen ohne Lesen ins Protokoll, nach dem Start und weiter
+alle 30 min (fürs QR-Log). Die letzte Zeile nennt die Dauer des Laufs: „katalog: 4.7 MB in … ms durchsucht“.
+
 **Und warum das QR-Log von 1.9.0 trotzdem fast leer war (17 Zeilen, eine Seite):** Das QR-Log las nur die letzten
 128 kB der Datei. BMWs SDK schreibt zu manchen Fehlern (etwa „openEntryState … INVALID_UUID“ beim Öffnen der App)
 lange Speicherauszüge über viele Zeilen, die das QR-Log auslässt; sie füllten das Ende, so dass von der Suche nur die
@@ -915,6 +936,10 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.5, schneller und ohne Hänger:** wie lange das Anlegen nach dem Update im Auto dauert („Ebenen angelegt (… ms,
+  … neu gerechnet)“, bisher 10–12 s, erwartet etwa die Hälfte); wie lange die eine Suche im Katalog dauert („katalog:
+  … MB in … ms durchsucht“) und ob danach nach jedem Start die gemerkten Zeilen kommen; ob die Startanimation beim
+  ersten Mal von Anfang an läuft (Zeiger ganz hoch, Logo von klein auf).
 - **1.9.4, Wunschtempo und Abstandsstriche:** das Wunschtempo ist aus der Wippe sicher abgeleitet (siehe die Tabelle
   oben); ob Zahl und Strich am Tacho jetzt BMWs Wunschtempo zeigen, nur im Simulator gesehen. Unsicher ist die Richtung
   der Striche: 2 ist ein Ende, belegt ist aber nur über die Fahrt vom 7.12. und das Foto vom 8.12., dass 6 drei Striche
@@ -1104,7 +1129,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“), 20 s nach dem Start und alle 30 min |
+| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder |
 | `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.4 = halber Wert, Wunschtempo `speedOf` seit 1.9.4 mit vertauschten Hälften) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |

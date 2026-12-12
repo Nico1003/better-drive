@@ -26,6 +26,10 @@
  *   tyres(text|ctx)     -> [Zeilen], Suche nach Solldruck und Zustand der Reifen (seit 1.9.0, seit 1.9.1 das Wichtigste
  *                       zuerst): Felder mit Reifen-Typ samt Schnittstelle und Instanz, die Reifen-Typen kurz, die Felder
  *                       von de.bmw.infotainment.vehicle.TPMS und anderer Reifen-Schnittstellen, zuletzt Rohtext
+ *   searchOnce(log, opts, done)  'search', aber nur einmal je Katalog und Fassung dieser Suche (seit 1.9.5): das
+ *                       Ergebnis liegt in opts.store (Datenordner), passt es, kommen seine Zeilen ohne Lesen ins
+ *                       Protokoll; done(Zeilen) für die Wiederholung (main.js); gesucht wird nur, wenn opts.ready()
+ *                       (im Stand), sonst alle READY_MS wieder gefragt
  *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt
  *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche; 'tyres': die Reifen, Zeilen
  *                       "reifen-suche: ..."; 'search': einmal gelesen values() als "acc-werte: ..." und tyres()); wirft nie
@@ -33,6 +37,7 @@
  * Node 8: kein ?., ??, Objekt-Spread.
  */
 const fs = require('fs');
+const crypto = require('crypto');
 
 const CATALOG = process.env.MK_SOMEIP_CATALOG || '/etc/oap/someip/someip-interfaces.json';
 const IFACE = /^(de|com)\.[a-z][\w]*(\.[\w]+)+$/;
@@ -327,6 +332,50 @@ function values(text) {
     return lines;
 }
 
+/** die Zeilen von 'search': erst die Werte des Tempomaten, dann die Reifen (einmal gelesen) */
+function searchLines(text) {
+    const ctx = context(text);
+    if (typeof ctx === 'string') return ['reifen-suche: ' + ctx];
+    return values(ctx).map((l) => 'acc-werte: ' + l).concat(tyres(ctx).map((l) => 'reifen-suche: ' + l));
+}
+
+/* ---------- einmal suchen, dann merken (seit 1.9.5) ----------
+ * Bis 1.9.4 las die App den Katalog (4,7 MB JSON) 20 s nach dem Start und dann alle 30 min neu: am PC gut 0,2 s, im
+ * Auto (etwa 20-mal langsamer) einige Sekunden, in denen die App steht (Zeiger, Anzeigen), auch während der Fahrt. Der
+ * Katalog ändert sich nur mit einem Update des Head Units: jetzt wird er einmal gelesen, wenn das Auto steht, und das
+ * Ergebnis bleibt im Datenordner, gültig, solange Größe und Zeit des Katalogs und diese Datei gleich sind. Fürs
+ * QR-Log (nimmt nur das Ende des Protokolls) wiederholt main.js die gemerkten Zeilen. */
+const PRINT = (() => { try { return crypto.createHash('md5').update(fs.readFileSync(__filename)).digest('hex').slice(0, 10); } catch (e) { return '?'; } })();
+const READY_MS = 10000;
+function searchOnce(log, opts, done) {
+    const o = opts || {}, file = o.file || CATALOG, store = o.store, fin = done || (() => {});
+    const read = o.readFile || fs.readFile, stat = o.stat || fs.stat, write = o.writeFile || fs.writeFile;
+    const out = (lines) => { lines.forEach((l) => log.info(l)); fin(lines); };
+    const later = () => { const t = setTimeout(() => searchOnce(log, opts, done), o.readyMs || READY_MS); if (t && t.unref) t.unref(); };
+    try {
+        stat(file, (e, st) => {
+            try {
+                if (e) { out(['reifen-suche: Katalog nicht lesbar (' + file + '): ' + (e.code || e.message)]); return; }
+                const key = [PRINT, st.size, st.mtime ? new Date(st.mtime).getTime() : 0].join(':');
+                let saved = null;
+                if (store) { try { const j = JSON.parse(fs.readFileSync(store, 'utf8')); if (j && j.key === key && Array.isArray(j.lines)) saved = j.lines; } catch (x) { /* keins */ } }
+                if (saved) { out(saved); return; }
+                if (o.ready && !o.ready()) { later(); return; }
+                const t0 = Date.now();
+                read(file, 'utf8', (e2, text) => {
+                    try {
+                        if (e2) { out(['reifen-suche: Katalog nicht lesbar (' + file + '): ' + (e2.code || e2.message)]); return; }
+                        const lines = searchLines(text);
+                        lines.push('katalog: ' + (text.length / 1e6).toFixed(1) + ' MB in ' + (Date.now() - t0) + ' ms durchsucht (einmal, danach aus dem Datenordner)');
+                        if (store) write(store, JSON.stringify({ key, lines }), () => {});
+                        out(lines);
+                    } catch (x) { log.warn('reifen-suche: ' + (x && x.stack || x)); }
+                });
+            } catch (x) { log.warn('reifen-suche: ' + (x && x.stack || x)); }
+        });
+    } catch (x) { log.warn('reifen-suche: ' + (x && x.stack || x)); }
+}
+
 function run(log, opts) {
     const file = (opts && opts.file) || CATALOG, read = (opts && opts.readFile) || fs.readFile;
     const mode = opts && opts.mode, tag = mode === 'tyres' || mode === 'search' ? 'reifen-suche: ' : 'acc-suche: ';
@@ -334,18 +383,11 @@ function run(log, opts) {
         read(file, 'utf8', (e, text) => {
             try {
                 if (e) { log.info(tag + 'Katalog nicht lesbar (' + file + '): ' + (e.code || e.message)); return; }
-                if (mode === 'search') {
-                    // einmal lesen, beides schreiben: erst die Werte des Tempomaten, dann die Reifen
-                    const ctx = context(text);
-                    if (typeof ctx === 'string') { log.info(tag + ctx); return; }
-                    values(ctx).forEach((l) => log.info('acc-werte: ' + l));
-                    tyres(ctx).forEach((l) => log.info('reifen-suche: ' + l));
-                    return;
-                }
+                if (mode === 'search') { searchLines(text).forEach((l) => log.info(l)); return; }
                 (mode === 'scan' ? scan(text) : mode === 'tyres' ? tyres(text) : detail(text)).forEach((l) => log.info(tag + l));
             } catch (x) { log.warn(tag + (x && x.stack || x)); }
         });
     } catch (e) { log.warn(tag + (e && e.stack || e)); }
 }
 
-module.exports = { scan, detail, values, tyres, run, hit, CATALOG, DETAIL, TYRE_IF, TYRE, SEARCH_MS: 30 * 60 * 1000 };
+module.exports = { scan, detail, values, tyres, run, searchOnce, searchLines, hit, CATALOG, DETAIL, TYRE_IF, TYRE, PRINT, READY_MS, SEARCH_MS: 30 * 60 * 1000 };

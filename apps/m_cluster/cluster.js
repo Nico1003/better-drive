@@ -431,6 +431,9 @@ class Kombi {
             const eb = Emblem.box(o);
             const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
             if (er && cr.pixels(er, null, em.pixels)) { refs.img.emblem = er; this.names[er] = 'Emblem'; }
+            // die Bilder der Startanimation schon jetzt rechnen, solange nichts läuft (einmal je Start der App; im Auto
+            // grob 0,7 s, bis 1.9.4 erst beim Start der Animation, deren Anfang dann fehlte)
+            if (!vis && o.intro !== 'off') this.timer.set(() => this._safe('intro', () => Intro.logoFrames(em)), 0);
         } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
         // Schaltanzeige gleich unter dem Emblem (eigene kleine Effektebene ohne Texturen; dunkel, bis die Drehzahl steigt)
         if (o.shift !== 'off') {
@@ -774,7 +777,9 @@ class Kombi {
         const o = this.opts(), em = o.emblem && this.refs.img.emblem ? Emblem.load() : null;
         if (kind === 'logo' && !em) return;
         this._introStop(false);
-        this.intro = { kind, t0: this.clock(), frames: em ? Intro.logoFrames(em) : null, frame: -1, timer: null };
+        // erst die Bilder (beim ersten Mal gerechnet), dann die Uhr: sonst begänne die Animation um die Rechenzeit zu spät
+        const frames = em ? Intro.logoFrames(em) : null;
+        this.intro = { kind, t0: this.clock(), frames, frame: -1, timer: null };
         if (em) this.cr.set(this.refs.img.emblem, { fps: Math.round(1000 / Intro.T.frame) });
         this.log.info('kombi: Startanimation (' + (kind === 'full' ? 'Zeigerausschlag und Logo' : 'Logo') + ')');
         this._introTick();

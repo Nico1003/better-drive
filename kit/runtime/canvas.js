@@ -410,17 +410,28 @@ class Canvas {
             l = Math.max(l, X0); r = Math.min(r, X1);
             for (let px = Math.floor(l); px < r; px++) acc[px - X0] += Math.min(r, px + 1) - Math.max(l, px);
         };
+        // the edges each row can cross (pairs a, b, in polygon order): a sub-row tests only those, not every edge of a
+        // long outline (same test and crossing as before, so the same pixels)
+        const rows = new Array(Y1 - Y0);
+        for (const pts of polys) {
+            const n = pts.length;
+            for (let i = 0; i < n; i++) {
+                const a = pts[i], b = pts[(i + 1) % n];
+                if (a[1] === b[1]) continue;
+                const lo = Math.max(Y0, Math.floor(Math.min(a[1], b[1]))), hi = Math.min(Y1 - 1, Math.floor(Math.max(a[1], b[1])));
+                for (let r = lo; r <= hi; r++) (rows[r - Y0] || (rows[r - Y0] = [])).push(a, b);
+            }
+        }
         for (let py = Y0; py < Y1; py++) {
+            const E = rows[py - Y0];
+            if (!E) continue;
             acc.fill(0);
             for (let k = 0; k < S; k++) {
                 const sy = py + (k + 0.5) / S;
                 xs.length = 0;
-                for (const pts of polys) {
-                    const n = pts.length;
-                    for (let i = 0; i < n; i++) {
-                        const a = pts[i], b = pts[(i + 1) % n];
-                        if ((a[1] <= sy) !== (b[1] <= sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
-                    }
+                for (let i = 0; i < E.length; i += 2) {
+                    const a = E[i], b = E[i + 1];
+                    if ((a[1] <= sy) !== (b[1] <= sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
                 }
                 xs.sort((p, q) => p - q);
                 for (let j = 0; j + 1 < xs.length; j += 2) span(xs[j], xs[j + 1]);

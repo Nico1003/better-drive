@@ -569,6 +569,79 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     assert.strictEqual(mid().y, L0.y + L0.h + 4, 'Mitte mit Schaltanzeige: ' + JSON.stringify(mid()));
     k.close(); assert.strictEqual(q.length, 0);
 });
+check('Schnellere Bilder (seit 1.9.5): Abstände, Innen-Prüfung und Füllen wie die einfache Rechnung', () => {
+    // Abstand: nur Kanten in der Nähe, Quadrate statt Math.hypot; gleich der Rechnung über alle Kanten (bis far)
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const pts = []; for (let i = 0; i < 60; i++) pts.push([100 + 300 * Math.cos(i / 9) + 40 * rnd(), 200 + 150 * Math.sin(i / 7) + 40 * rnd()]);
+    [3, 24, 99].forEach((far) => {
+        const list = Art.segs(pts, far);
+        for (let n = 0; n < 3000; n++) {
+            const x = -50 + 500 * rnd(), y = 20 + 400 * rnd();
+            let m = far;
+            for (let i = 0; i + 1 < pts.length; i++) {
+                const a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+                const t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2));
+                m = Math.min(m, Math.hypot(x - a[0] - vx * t, y - a[1] - vy * t));
+            }
+            const d = Art.distAt(x, y, list, far);
+            assert(Math.abs(d - m) < 1e-9, 'Abstand ' + d + ' statt ' + m + ' bei ' + x + ', ' + y);
+        }
+    });
+    // innen: vorsortiert nach Zeilen wie insidePoly über alle Kanten (auch auf Ecken und waagrechten Kanten)
+    const poly = pts.concat([[400, 300], [400, 100], [120, 100]]), inside = Art.insideTest(poly);
+    for (let n = 0; n < 5000; n++) {
+        const p = n % 5 === 0 ? poly[n % poly.length].slice() : [-50 + 500 * rnd(), 20 + 400 * rnd()];
+        assert.strictEqual(inside(p), Art.insidePoly(p, poly), 'innen bei ' + p);
+    }
+    // Füllen (kit/canvas, Kanten je Zeile): dieselben Pixel wie über alle Kanten je Unterzeile
+    const cv = new Canvas(520, 460), ref = new Canvas(520, 460);
+    cv.fillPolys([poly, [[10, 10], [60, 15], [30, 70]]], [200, 120, 40, 230]);
+    (function fillAll(c, polys, col) {
+        const S = 4, X0 = 0, X1 = c.w, acc = new Float32Array(X1), xs = [];
+        for (let py = 0; py < c.h; py++) {
+            acc.fill(0);
+            for (let k = 0; k < S; k++) {
+                const sy = py + (k + 0.5) / S; xs.length = 0;
+                polys.forEach((q) => { for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; if ((a[1] <= sy) !== (b[1] <= sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1])); } });
+                xs.sort((p, q) => p - q);
+                for (let j = 0; j + 1 < xs.length; j += 2) { const l = Math.max(xs[j], X0), r = Math.min(xs[j + 1], X1); for (let px = Math.floor(l); px < r; px++) acc[px] += Math.min(r, px + 1) - Math.max(l, px); }
+            }
+            for (let px = 0; px < X1; px++) { const cov = acc[px] / S; if (cov > 0.002) c._blend(px, py, col, Math.min(1, cov)); }
+        }
+    })(ref, [poly, [[10, 10], [60, 15], [30, 70]]], [200, 120, 40, 230]);
+    assert(Buffer.from(cv.d.buffer).equals(Buffer.from(ref.d.buffer)), 'Füllen anders als über alle Kanten');
+});
+check('Startanimation (seit 1.9.5): Bilder vorab gerechnet, solange verborgen; dauert das Rechnen, beginnt sie trotzdem am Anfang', () => {
+    const I = require(path.join(APP, 'intro')), E = require(path.join(APP, 'emblem')), orig = I.logoFrames;
+    const clk = { t: 5e6 }, ft = fakeTimer(clk);
+    let calls = 0;
+    // wie im Auto beim ersten Mal: das Rechnen der 27 Bilder dauert (dort grob 0,7 s)
+    I.logoFrames = (e) => { calls++; clk.t += 700; return orig(e); };
+    try {
+        const o = { rpmMax: 6, redline: 5, bg: false, smooth: 'anim', emblem: true, shift: 'flash', intro: 'on', fit: { scale: 116, x: 0, y: 0 } };
+        const k = new Cl.Kombi({ log: { info() {}, warn() {}, error() {}, debug() {} }, app: 'm_cluster_test', opts: () => o, clock: () => clk.t, timer: ft.timer });
+        k.prepare();                                     // wie main.js beim Start: verborgen anlegen
+        const cr = ClientMod.ClusterRender.last;
+        cr.hello(HELLO);
+        assert.strictEqual(calls, 0, 'beim Anlegen schon gerechnet');
+        ft.run(10);
+        assert.strictEqual(calls, 1, 'nicht vorab gerechnet, solange verborgen');
+        // erscheint sie jetzt (Bilder schon da) und dauert das Holen trotzdem: alle Bilder, das erste zuerst
+        const em = cr.msgs.filter((m) => m.op === 'image')[1];
+        cr.msgs.length = 0;
+        k.show(true, true, 'full');
+        ft.run(I.T.total + 200);
+        const px = cr.msgs.filter((m) => m.op === 'pixels' && m.ref === em.ref).length, all = orig(E.load()).length;
+        assert(px >= all - 2, 'Anfang der Animation fehlt: ' + px + ' von ' + all + ' Bildern');
+        // ohne Startanimation nichts vorab
+        calls = 0; o.intro = 'off';
+        const k2 = new Cl.Kombi({ log: { info() {}, warn() {}, error() {}, debug() {} }, app: 'm_cluster_test', opts: () => o, clock: () => clk.t, timer: ft.timer });
+        k2.prepare(); ClientMod.ClusterRender.last.hello(HELLO); ft.run(10);
+        assert.strictEqual(calls, 0, 'ohne Startanimation gerechnet');
+        k.close(); k2.close();
+    } finally { I.logoFrames = orig; }
+});
 (SHADER_READY ? check : pending)('Startanimation: Logo-Bilder im Emblem-Rechteck, Zeigerausschlag nur im Stand, Abbruch beim Losfahren', () => {
     const I = require(path.join(APP, 'intro')), E = require(path.join(APP, 'emblem'));
     const clk = { t: 9e6 }, q = [];
@@ -1708,10 +1781,53 @@ check('Suche nach Solldruck der Reifen (seit 1.9.0): ganze Schnittstelle TPMS mi
     const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
     A.run(lg, { mode: 'tyres', readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
     assert(lines.length && lines.every((l) => l.indexOf('reifen-suche: ') === 0), lines.join(' | '));
-    // die App sucht seit 1.9.0 beides (Werte des Tempomaten, Reifen), nach dem Start und alle 30 min wieder
+    // die App sucht seit 1.9.0 beides (Werte des Tempomaten, Reifen); seit 1.9.5 einmal (searchOnce) und wiederholt alle
+    // 30 min nur die gemerkten Zeilen (das Lesen hielt die App im Auto einige Sekunden an)
     const mainSrc = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
-    assert(/setTimeout\(\(\) => AccScan\.run\(log, \{ mode: 'search' \}\)/.test(mainSrc) && /setInterval\(\(\) => AccScan\.run\(log, \{ mode: 'search' \}\), AccScan\.SEARCH_MS\)/.test(mainSrc), 'main.js sucht nicht wiederholt');
+    assert(/setTimeout\(\(\) => AccScan\.searchOnce\(log, \{ store, ready: /.test(mainSrc), 'main.js sucht nicht einmal');
+    assert(/setInterval\(\(\) => \{ if \(found\) found\.forEach\(\(l\) => log\.info\(l\)\); \}, AccScan\.SEARCH_MS\)/.test(mainSrc), 'main.js wiederholt die Zeilen nicht');
+    assert(!/AccScan\.run\(/.test(mainSrc), 'main.js liest den Katalog noch wiederholt');
     assert.strictEqual(A.SEARCH_MS, 30 * 60 * 1000);
+});
+check('Katalog nur einmal durchsucht (seit 1.9.5): Ergebnis im Datenordner, gültig für denselben Katalog, nur im Stand', () => {
+    const A = require(path.join(APP, 'accscan'));
+    const cat = { interfaces: { 'de.bmw.infotainment.vehicle.TPMS': { fields: [{ name: 'statusTyrePressure', dataRef: 'X' }] } }, instanceIDs: {}, datatypes: {} };
+    const text = JSON.stringify(cat), store = path.join(TMP, 'katalog_suche.json');
+    let reads = 0, size = text.length, standing = true, written = null;
+    const o = {
+        store, readyMs: 60000,
+        stat: (f, cb) => cb(null, { size, mtime: new Date(1700000000000) }),
+        readFile: (f, enc, cb) => { reads++; cb(null, text); },
+        writeFile: (f, data, cb) => { written = data; fs.writeFileSync(f, data); cb(); },
+        ready: () => standing,
+    };
+    const run = () => { const logs = []; let got = null; A.searchOnce({ info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, o, (l) => { got = l; }); return { logs, got }; };
+    const a = run();
+    assert.strictEqual(reads, 1);
+    assert.deepStrictEqual(a.logs.slice(0, -1), A.searchLines(text), 'andere Zeilen als die Suche: ' + a.logs.join(' | '));
+    assert(/^katalog: 0\.0 MB in \d+ ms durchsucht/.test(a.logs[a.logs.length - 1]), a.logs[a.logs.length - 1]);
+    assert.deepStrictEqual(a.got, a.logs, 'done bekommt nicht dieselben Zeilen');
+    assert(written && JSON.parse(written).lines.length === a.logs.length, 'nicht gemerkt');
+    // derselbe Katalog: die gemerkten Zeilen, ohne zu lesen (auch nicht im Stand gefragt)
+    standing = false;
+    const b = run();
+    assert.strictEqual(reads, 1, 'noch einmal gelesen');
+    assert.deepStrictEqual(b.logs, a.logs);
+    // anderer Katalog (Update des Head Units) während der Fahrt: erst im Stand
+    size++;
+    const c = run();
+    assert.strictEqual(reads, 1, 'während der Fahrt gelesen');
+    assert.deepStrictEqual(c.logs, [], 'ohne Lauf protokolliert');
+    standing = true;
+    run();
+    assert.strictEqual(reads, 2, 'neuer Katalog nicht gelesen');
+    // kaputter Speicher oder kein Katalog: lesen bzw. ein klarer Satz, nie werfen
+    fs.writeFileSync(store, 'kaputt');
+    run();
+    assert.strictEqual(reads, 3);
+    const d = (() => { const logs = []; A.searchOnce({ info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, Object.assign({}, o, { stat: (f, cb) => cb(Object.assign(new Error('weg'), { code: 'ENOENT' })) })); return logs; })();
+    assert(/^reifen-suche: Katalog nicht lesbar \(.*\): ENOENT$/.test(d[0]), d.join(' | '));
+    assert.strictEqual(A.READY_MS, 10000);
 });
 check('Abstandstempomat (seit 1.8.6): FASuS immer abonniert, jede Änderung ohne Zähler ins Protokoll, höchstens 60', () => {
     const { Acc, IF, FIELD, compact } = require(path.join(APP, 'acc'));

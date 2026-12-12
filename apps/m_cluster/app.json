@@ -2,7 +2,7 @@
   "id": "m_cluster",
   "title": "M Kombi",
   "description": "Tacho und Drehzahlmesser im Stil der M-Modelle direkt im Kombi, mit Schaltanzeige und Startanimation, standardmäßig in Sport Individual. Dazu die Waze-Karte innen, Digitaltempo mit Abstandstempomat und eine Infokarte (Musik, Fahrt, Reifendruck). Braucht das Tool Cluster-Renderer (M Kombi).",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",

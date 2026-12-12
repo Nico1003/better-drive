@@ -56,7 +56,7 @@ const { Acc } = require('./acc');
 const AccScan = require('./accscan');
 const Warm = require('./warm');
 
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -123,6 +123,8 @@ function makeCore(host) {
             acc: settings.get('acc') === 'off' ? 'off' : 'on',
             // Warmlauf wie BMW M (seit 1.9.0, warm.js): bei kaltem Öl gelb/roter Bereich und Schaltanzeige früher
             warm: settings.get('warm') === 'off' ? 'off' : 'on',
+            // Startanimation (cluster.js rechnet ihre Bilder vorab, nur wenn sie an ist; seit 1.9.5)
+            intro: settings.get('intro') === 'off' ? 'off' : 'on',
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
@@ -340,11 +342,15 @@ function makeCore(host) {
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
     // Katalog des Head Units (seit 1.8.4, nur Protokoll). Seit 1.9.0 kurz die Werte des Tempomaten (accscan.values, etwa
-    // displayGapInformation) und die Suche nach dem Solldruck der Reifen (accscan.tyres), 20 s nach dem Start und dann
-    // alle 30 min wieder: das QR-Log nimmt nur das Ende des Protokolls, die Zeilen vom Start fielen bisher heraus
+    // displayGapInformation) und die Suche nach dem Solldruck der Reifen (accscan.tyres), ab 20 s nach dem Start. Seit
+    // 1.9.5 nur einmal je Katalog und im Stand (das Lesen hielt die App im Auto einige Sekunden an, bis 1.9.4 alle
+    // 30 min); alle 30 min kommen die gemerkten Zeilen wieder ins Protokoll: das QR-Log nimmt nur dessen Ende
     {
-        const t = setTimeout(() => AccScan.run(log, { mode: 'search' }), 20000); if (t && t.unref) t.unref();
-        const iv = setInterval(() => AccScan.run(log, { mode: 'search' }), AccScan.SEARCH_MS); if (iv && iv.unref) iv.unref();
+        let found = null;
+        const store = host.dataDir ? require('path').join(host.dataDir, 'katalog_suche.json') : null;
+        const t = setTimeout(() => AccScan.searchOnce(log, { store, ready: () => !(car.data().speed > 3) }, (lines) => { found = lines; }), 20000);
+        if (t && t.unref) t.unref();
+        const iv = setInterval(() => { if (found) found.forEach((l) => log.info(l)); }, AccScan.SEARCH_MS); if (iv && iv.unref) iv.unref();
     }
     return { car, kombi, state, opts, snapshot, extra, info, acc, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }

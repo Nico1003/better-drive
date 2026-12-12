@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.4 |
+| M Kombi (App) | 1.9.5 |
 | Cluster-Renderer (M Kombi) | 0.9.1004 |
 | Maps on cluster (M Kombi) | 0.16.1003 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -250,6 +250,13 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.5:** schneller und ohne Hänger. Nach einem Update rechnete das Auto die Bilder der Instrumente 10–12 s
+lang, in denen die App stand; die Rechnung braucht jetzt am PC die Hälfte (430 → 216 ms), Pixel für Pixel gleich. Den
+Katalog des Head Units (4,7 MB, nur fürs Protokoll) liest die App nur noch einmal im Stand und merkt sich das Ergebnis,
+statt ihn alle 30 min neu zu lesen; im Auto stand sie dabei jedes Mal einige Sekunden, auch während der Fahrt. Die
+Startanimation beginnt beim ersten Mal wieder von Anfang an (ihre Bilder sind vorab gerechnet; bisher fehlte im Auto gut
+die Hälfte). Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.4:** Wunschtempo und Abstandsstriche des Tempomaten nach dem QR-Log vom 11.12.: das Auto schickt das
 Wunschtempo mit vertauschten Hälften (1798 heißt 103 km/h), die App las es bisher als km/h und zeigte darum meist keine
