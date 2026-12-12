@@ -43,6 +43,40 @@ function scaled(cv, k, ox, oy) {
         rect(x, y, w, h, c) { cv.fillRect(x * k + ox, y * k + oy, w * k, h * k, c); },
     };
 }
+/*
+ * In Stücken rechnen (seit 1.9.6): die teuren Bilder (mask, veil, Masken der Karte) sind Generatoren, die nach jeder
+ * Zeile und jedem Zeichenschritt kurz anhalten (yield). cluster.js rechnet sie so nebenbei, in Zeitscheiben, statt die
+ * App im Auto nach einem Update 5-10 s anzuhalten; run() rechnet einen am Stück (dieselben Pixel, wie bis 1.9.5).
+ * later(cv): ein Zeichenfeld, das die Zeichenbefehle erst sammelt; replay führt sie einzeln aus, in derselben Folge.
+ */
+function run(g) { let r = g.next(); while (!r.done) r = g.next(); return r.value; }
+const DRAW_OPS = ['polyline', 'line', 'fillPolys', 'fillRect', 'text', 'convex', 'stroke', 'arc', 'circle', 'roundRect'];
+const FILL_ROWS = 48;      // große Flächen in Streifen so vieler Zeilen (canvas.fillPolys rows: dieselben Pixel)
+function later(cv) {
+    const ops = [], p = { w: cv.w, h: cv.h, ops, textWidth: (s, z, o) => cv.textWidth(s, z, o) };
+    DRAW_OPS.forEach((m) => { p[m] = function () { const a = arguments; ops.push(() => cv[m].apply(cv, a)); return p; }; });
+    p.fill = (pts, c) => {
+        let y0 = Infinity, y1 = -Infinity;
+        (pts || []).forEach((q) => { y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+        if (!(y1 - y0 > FILL_ROWS)) { ops.push(() => cv.fill(pts, c)); return p; }
+        for (let y = Math.floor(y0); y < y1; y += FILL_ROWS) { const r = [y, y + FILL_ROWS]; ops.push(() => cv.fillPolys([pts], c, r)); }
+        return p;
+    };
+    return p;
+}
+/** Rot-Kanal des Zeichenfelds als r8, zeilenweise (mit Pausen) */
+function* redOf(cv) {
+    const px = Buffer.alloc(cv.w * cv.h), d = cv.d;
+    for (let y = 0; y < cv.h; y += 64) {
+        for (let i = y * cv.w, e = Math.min(cv.h, y + 64) * cv.w; i < e; i++) px[i] = d[i * 4];
+        yield;
+    }
+    return px;
+}
+function* replay(L) {
+    for (let i = 0; i < L.ops.length; i++) { L.ops[i](); L.ops[i] = null; yield; }
+    L.ops.length = 0;
+}
 function grey(v, a) { return [v, v, v, Math.round(255 * (a === undefined ? 1 : a))]; }
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
 
@@ -171,7 +205,7 @@ function distAt(x, y, list, far) {
     return m2 < f2 ? Math.sqrt(m2) : far;
 }
 function distSegs(p, list, far) { return distAt(p[0], p[1], list, far); }
-function panelMask(cv, side, o, R) {
+function* panelMaskG(cv, side, o, R) {
     const t = Gm.place(side, o), poly = Gm.panel(side);
     const rimS = segs(panelRim(side), PANEL.rim1 + 1), edgeS = segs(panelBevel(side), PANEL.bevelW + 2);
     const sy = poly.map((p) => p[1] * t.s + t.ty - R.y);
@@ -195,6 +229,7 @@ function panelMask(cv, side, o, R) {
                 cv.d[i] = v; cv.d[i + 1] = v; cv.d[i + 2] = v; cv.d[i + 3] = 255;
             }
         }
+        yield;
     }
 }
 /** auf den Bildschirm (Kit-Zeichenfeld): einfarbig, Fase an der Kante */
@@ -239,8 +274,9 @@ function veilAt(d) {
     const u = Math.min(1, (d - VEIL.hold) / VEIL.fade);
     return VEIL.peak * (1 - u) * (1 - u);
 }
-function veil(side, opts) {
-    const o = Object.assign({}, opts), R = Gm.screenRect(side, o).scr, t = Gm.place(side, o), poly = Gm.panel(side), mm = mapMasks(o).map;
+function veil(side, opts) { return run(veilG(side, opts)); }
+function* veilG(side, opts) {
+    const o = Object.assign({}, opts), R = Gm.screenRect(side, o).scr, t = Gm.place(side, o), poly = Gm.panel(side), mm = (yield* mapMasksG(o)).map;
     const reach = VEIL.hold + VEIL.fade + 2;
     const px = Buffer.alloc(R.w * R.h, 255), rimS = segs(panelRim(side), reach), inPanel = Buffer.alloc(R.w * R.h);
     const sy = poly.map((p) => p[1] * t.s + t.ty - R.y);
@@ -271,17 +307,21 @@ function veil(side, opts) {
                 inPanel[y * R.w + x] = 1;
             }
         }
+        yield;
     }
     // Deckfläche außerhalb der Seitenfläche, die im Kartenfenster liegt (seit 1.7.7 reicht es unten unter die Fläche bis
     // an BMWs Unterkante): dort ebenso durchsichtig, wo die Karte ist, und schwarz (sonst deckte sie die Karte mit Kante)
     const W = mapEdges(o).win, wx = W.map((q) => q[0]), wy = W.map((q) => q[1]);
     const bx0 = Math.max(0, Math.floor(Math.min.apply(null, wx)) - R.x), bx1 = Math.min(R.w - 1, Math.ceil(Math.max.apply(null, wx)) - R.x);
     const by0 = Math.max(0, Math.floor(Math.min.apply(null, wy)) - R.y), by1 = Math.min(R.h - 1, Math.ceil(Math.max.apply(null, wy)) - R.y);
-    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-        const i = y * R.w + x;
-        if (inPanel[i]) continue;
-        const cov = mapCover(mm, x + R.x + 0.5, y + R.y + 0.5);
-        if (cov > 0) px[i] = Math.min(254, Math.round(254 * (1 - cov)));
+    for (let y = by0; y <= by1; y++) {
+        for (let x = bx0; x <= bx1; x++) {
+            const i = y * R.w + x;
+            if (inPanel[i]) continue;
+            const cov = mapCover(mm, x + R.x + 0.5, y + R.y + 0.5);
+            if (cov > 0) px[i] = Math.min(254, Math.round(254 * (1 - cov)));
+        }
+        yield;
     }
     return { w: R.w, h: R.h, pixels: px };
 }
@@ -301,7 +341,8 @@ function mapEdges(o) {
  * genug kommen (weiter weg zählt nur innen oder außen). Die letzte Rechnung bleibt (veil braucht sie je Seite).
  */
 const MM = { key: null, v: null };
-function mapMasks(opts) {
+function mapMasks(opts) { return run(mapMasksG(opts)); }
+function* mapMasksG(opts) {
     const o = Object.assign({}, opts), key = JSON.stringify(o.fit || null);
     if (MM.key === key) return MM.v;
     const M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
@@ -324,6 +365,7 @@ function mapMasks(opts) {
             map[j * W + i] = inside ? Math.round(255 * (1 - veilAt(d / ds))) : 0;
             back[j * W + i] = inside ? 255 : Math.round(255 * Math.max(0, 1 - d / BACK.soft));
         }
+        yield;
     }
     MM.key = key;
     MM.v = { map: { w: W, h: H, pixels: map, scale: k }, back: { w: W, h: H, pixels: back, scale: k } };
@@ -371,13 +413,15 @@ function bmwAt(sx, sy) {
     return c <= 0.002 ? 0 : c;
 }
 const BM = { v: null };
-function bmwMask() {
+function bmwMask() { return run(bmwMaskG()); }
+function* bmwMaskG() {
     if (BM.v) return BM.v;
     const M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
     const px = Buffer.alloc(W * H);
     for (let j = 0; j < H; j++) {
         const sy = M.y + (j + 0.5) * k;
         for (let i = 0; i < W; i++) px[j * W + i] = Math.round(255 * bmwAt(M.x + (i + 0.5) * k, sy));
+        yield;
     }
     BM.v = { w: W, h: H, pixels: px, scale: k };
     return BM.v;
@@ -511,19 +555,21 @@ function coverPolys(side) {
 
 /** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Bildschirmrechtecks screenRect): die Deckfläche als
  * Wert 2, die Seitenfläche als Verlauf (bis 60), darüber die statische Zeichnung. Der Shader macht alles ab Wert 1 deckend. */
-function mask(side, opts) {
+function mask(side, opts) { return run(maskG(side, opts)); }
+function* maskG(side, opts) {
     const o = Object.assign({}, opts);
     const R = Gm.screenRect(side, o).scr;
     const cv = new Canvas(R.w, R.h);
     cv.clear([0, 0, 0, 255]);
+    yield;
     const so = Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y });
-    const S = sideS(cv, side, so);
+    const L = later(cv), S = sideS(L, side, so);
     coverPolys(side).forEach((poly) => S.fill(poly, [2, 2, 2, 255]));
-    panelMask(cv, side, o, R);
-    draw(cv, Object.assign({}, so, { colour: false, side: side }));
-    const px = Buffer.alloc(R.w * R.h);
-    for (let i = 0; i < px.length; i++) px[i] = cv.d[i * 4];
-    return { w: R.w, h: R.h, pixels: px };
+    yield* replay(L);
+    yield* panelMaskG(cv, side, o, R);
+    draw(L, Object.assign({}, so, { colour: false, side: side }));
+    yield* replay(L);
+    return { w: R.w, h: R.h, pixels: yield* redOf(cv) };
 }
 
-module.exports = { distAt, segs, insidePoly, insideTest, draw, mask, veil, speedLine, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { run, later, replay, redOf, maskG, veilG, mapMasksG, bmwMaskG, distAt, segs, insidePoly, insideTest, draw, mask, veil, speedLine, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

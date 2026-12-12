@@ -354,6 +354,14 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
   `fillPolys`, `art.insideTest`) mit nach Zeilen vorsortierten Kanten. Am PC 430 → 216 ms für alle neun Bilder,
   Pixel für Pixel gleich (geprüft über die Prüfsummen aller Bilder und gegen die einfache Rechnung). Im Auto
   vermutlich etwa die Hälfte; zu sehen beim ersten Start nach dem Update in derselben Zeile im Log.
+- **Nebenbei gerechnet (seit 1.9.6):** Auch halb so lang stand die App nach einem Update noch einige Sekunden. Jetzt
+  rechnet sie fehlende Bilder in Zeitscheiben von 12 ms (`cluster.SLICE_MS`); dazwischen kommt alles andere dran
+  (Signale, Karte, Menü). Die Bilder sind Generatoren (`fields.make`, `art.maskG`/`veilG`/`mapMasksG`/`bmwMaskG`), die
+  nach jeder Zeile anhalten. Gezeichnetes sammelt `art.later` erst und führt es Befehl für Befehl aus, große Flächen in
+  Streifen von 48 Zeilen (`kit/canvas` `fillPolys` mit `rows`). Das längste Stück ohne Pause dauert am PC unter 5 ms
+  (vorher alle neun Bilder am Stück); Pixel für Pixel gleich. Erst wenn alle Bilder da sind, legt die App die Ebenen
+  an, bis dahin bleibt BMWs Anzeige. Im Log: „kombi: rechne 9 Bilder nebenbei (…)“ und „Bilder nebenbei gerechnet
+  (… ms in … Scheiben, längste … ms)“. Liegen alle im Datenordner, legt sie sofort an wie bisher.
 - Einmal beim Anlegen vorberechnet (`fields.js`), eingepasst und in Bildschirmauflösung: je Seite statische Zeichnung,
   Band in voller Länge als Graustufen-Texturen (je 760 × 705 Byte; seit 1.4.3 zwei statt drei je Seite). Der
   Shader (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet Zeiger, rote Linie am Bandrand
@@ -659,8 +667,15 @@ hat):
     auf Höhe der Achse der Druck in bar, darunter der Zustand in Worten. Grün: in Ordnung; orange: unter 1,8 bar oder
     mindestens 0,3 bar weniger als das Rad auf derselben Achse (schleichender Verlust), „Druck prüfen“; rot: unter
     1,5 bar, „Druck zu niedrig“; grau: kein Wert. Ein Wert, der nicht in Ordnung ist, steht in derselben Farbe.
-    BMWs Solldruck kennt die App noch nicht (die Suche danach schreibt „reifen-suche“ ins Protokoll, siehe unten);
-    bis dahin feste Grenzen (bis 1.8: zwei Textzeilen, eine Achse unter 1,8 bar gelb);
+    **Solldruck (seit 1.9.6):** Der Katalog im Auto hat ihn (QR-Log 11.12., „reifen-suche“): `TPMS` mit dem Typ
+    `TargetTyrePressureWrapper`, je Rad `targetPressureTyreFLH`/`FRH`/`RLH`/`RRH` (UInt16, 65535 = kein Wert). Den
+    Namen des Felds hat das Log abgeschnitten; die App abonniert `statusTargetTyrePressure` (nach BMWs Muster, optional:
+    fehlt es, nimmt es der Installer heraus und alles bleibt wie bisher). Die Einheit ist unbekannt: die App nimmt die
+    Skala (0,1 bar, 0,01 bar, mbar, 0,1 psi, psi), bei der Soll durch Ist im Mittel zwischen 0,75 und 1,35 liegt und am
+    nächsten an 1, und schreibt sie einmal ins Protokoll („zusatz: Solldruck 2.3 / 2.3 / 2.5 / 2.5 bar (Rohwert in …)“
+    oder „passt zu keiner Skala“). Mit Solldruck zusätzlich orange ab 0,2 bar unter Soll und rot ab 20 % darunter; ist
+    alles in Ordnung, steht statt „In Ordnung“ der Solldruck je Achse da („Soll 2,3 / 2,5“). Ohne ihn feste Grenzen wie
+    bisher (bis 1.8: zwei Textzeilen, eine Achse unter 1,8 bar gelb);
   - **Leistung** (seit 1.9.0): wie BMWs eigene Anzeige von Nm und kW, links Nm, rechts kW: je ein nach rechts
     geknicktes Band („>“), oben und unten waagrecht abgeschlossen, mit weißer Außenkante und Strichen bei ¼, ½ und
     ¾; rechts oben die Skala, rechts unten 0, darunter fett die Einheit. Innen grau, von unten stufenlos rot gefüllt
@@ -793,7 +808,8 @@ Drehzahl `CDS.statusEngineSpeed2` (×0,25), Tempo `Vehicle2.statusCarSpeed2` (×
 
 Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Reichweite und Schnitt
 `KombiIF.statusRangeTankStatus`/`statusBordcomputerAverage`, Außentemperatur
-`EnvironmentalInformation.ExteriorTemperature`, Reifendruck `TPMS.statusTyrePressure` (alle 10 s), Musik
+`EnvironmentalInformation.ExteriorTemperature`, Reifendruck `TPMS.statusTyrePressure` und seit 1.9.6 der Solldruck
+`TPMS.statusTargetTyrePressure` (beide alle 10 s), Musik
 `HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`, seit 1.7.2 `coverArt`) und CarPlay `MediaPlayer`
 (`CarPlayMedia`: `currentItemMetadata`, `playerState`, seit 1.7.2 `currentItemTime`), seit 1.7.2 die BC-Taste
 `Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
@@ -936,6 +952,11 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.6, Solldruck und nebenbei gerechnet:** ob das Auto `statusTargetTyrePressure` unter diesem Namen hat (sonst
+  im Log „this unit has no … statusTargetTyrePressure“, alles wie bisher) und welche Skala die App nimmt (Zeile
+  „zusatz: Solldruck …“: sie muss zum Reifendruckschild in der Tür passen); wie lange das Rechnen nach dem Update im
+  Auto dauert („Bilder nebenbei gerechnet (… ms in … Scheiben, längste … ms)“; die längste Scheibe sollte deutlich
+  unter einer halben Sekunde liegen) und ob Menü, Karte und Musik dabei flüssig bleiben.
 - **1.9.5, schneller und ohne Hänger:** wie lange das Anlegen nach dem Update im Auto dauert („Ebenen angelegt (… ms,
   … neu gerechnet)“, bisher 10–12 s, erwartet etwa die Hälfte); wie lange die eine Suche im Katalog dauert („katalog:
   … MB in … ms durchsucht“) und ob danach nach jedem Start die gemerkten Zeilen kommen; ob die Startanimation beim
@@ -1115,7 +1136,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/geometry.js` | Kontur, Skala entlang der Kontur, Ziffernlagen je Skala (`labels`), Deckfläche und Seitenfläche (`coverM`, `panel`), Einpassung auf BMWs Bögen (`place`), freie Zonen |
 | `apps/m_cluster/art.js` | statische Teile: Graustufen-Masken fürs Kombi (mit dem Verlauf der Seitenfläche), farbige Ebene für Bildschirm und Vorschau |
 | `apps/m_cluster/view.js` | bewegte Teile mit Kit-Befehlen (Bildschirm des Head Units, PC-Vorschau) |
-| `apps/m_cluster/fields.js` | vorberechnete Texturen und kleine Bilder fürs Kombi |
+| `apps/m_cluster/fields.js` | vorberechnete Texturen und kleine Bilder fürs Kombi; seit 1.9.6 auch in Stücken (`make`, Generator) |
 | `apps/m_cluster/shader.js` | Fragment-Shader je Seite, Uniforms, WebGL-Prüfseite |
 | `apps/m_cluster/mfont.js` | eigene eckige Ziffernschrift der Skalen |
 | `apps/m_cluster/glow.js` | wie stark die Zeichen des Stillstands sind (gleich für Vorschau und Shader) |

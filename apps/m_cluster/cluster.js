@@ -18,7 +18,10 @@
  * Animation an den Renderer, die die laufende ersetzte; bei 45 Tempo-Meldungen je Sekunde ruckelte das im Auto.
  * Wie oft das Auto neue Werte meldet, steht minütlich im Protokoll.
  * Die Texturen sind teuer zu rechnen (im Auto 4-5 s): prepare() legt alles schon beim Start der App verborgen an, und
- * FieldCache hält sie im Datenordner (beim nächsten Start nur Lesen).
+ * FieldCache hält sie im Datenordner (beim nächsten Start nur Lesen). Seit 1.9.6 (o.sliceMs, main.js) rechnet die App
+ * fehlende Bilder nebenbei in Zeitscheiben (fields.make, je Scheibe sliceMs, dazwischen kommt alles andere dran) und
+ * legt die Ebenen erst an, wenn alle da sind; bis dahin bleibt BMWs Anzeige. Bis 1.9.5 stand die App dabei im Auto nach
+ * jedem Update 5-10 s still.
  * Waze-Karte (Waze on Cluster, Einstellung map): mit cr.host holt sich die App deren Bild in die Fläche, im Vollbild
  * (MAP, ohne die Zonen der Kontrollleuchten) hinter den Instrumenten; der Cut-out der Mitte ist dann weg (er schnitte
  * ein Loch in die Karte). Neue Check-Control-Meldung (pauseMap): Karte MAP_CC_MS weg, Mitte frei. Verborgen oder neu
@@ -87,6 +90,7 @@ const fs = require('fs');
 const path = require('path');
 const Gm = require('./geometry');
 const F = require('./fields');
+const Art = require('./art');
 const Sh = require('./shader');
 const MF = require('./mfont');
 const Glow = require('./glow');
@@ -130,8 +134,11 @@ const MAP_STALE_MS = 20000; // wartet die Karte nach einem Bild so lange, sind U
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 const ACC_GLIDE_MS = 300;   // so weich gleiten Strich und Zahl am Tacho zum neuen Wunschtempo (seit 1.9.3)
 const ACC_STEP_MS = 33;     // Schritte dabei (30 je Sekunde, wie die Übergänge der Zusatzanzeigen)
+const SLICE_MS = 12;        // Bilder nebenbei rechnen (seit 1.9.6): so lange je Zeitscheibe, dann ist alles andere dran
 /** Waze-Karte eingeschaltet ('full': nur in der M-Anzeige, 'always': auch in BMWs Anzeige); Zusatzanzeigen ('map', 'always') */
 const mapOn = (o) => o.map === 'full' || o.map === 'always';
+/** Schlüssel eines vorberechneten Bilds (wie im Zwischenspeicher, ohne den Fingerabdruck der Dateien) */
+const fieldKey = (kind, side, o) => JSON.stringify([kind, side, o.rpmMax, o.redline, o.fit || null, !!o.emblem]);
 const widgetsOn = (o) => o.widgets === 'map' || o.widgets === 'always';
 
 /** Root gehört die Datei und ihr Ordner, und nur root darf sie schreiben */
@@ -183,13 +190,24 @@ class FieldCache {
         const k = JSON.stringify([this.print, kind, side, o.rpmMax, o.redline, o.fit || null, !!o.emblem]);
         return path.join(this.dir, kind + '_' + side + '_' + crypto.createHash('md5').update(k).digest('hex').slice(0, 16) + '.r8');
     }
-    get(kind, side, o, make) {
-        const f = this.file(kind, side, o);
+    /** gespeichertes Bild oder null */
+    read(kind, side, o) {
         try {
-            const b = fs.readFileSync(f), w = b.readUInt32LE(0), h = b.readUInt32LE(4);
+            const b = fs.readFileSync(this.file(kind, side, o)), w = b.readUInt32LE(0), h = b.readUInt32LE(4);
             if (b.length === 8 + w * h && w > 0 && h > 0) { this.hits++; return { w, h, pixels: b.slice(8) }; }
         } catch (e) { /* nicht da */ }
+        return null;
+    }
+    get(kind, side, o, make) {
+        const c = this.read(kind, side, o);
+        if (c) return c;
         const r = make();
+        this.put(kind, side, o, r);
+        return r;
+    }
+    /** gerechnetes Bild ablegen */
+    put(kind, side, o, r) {
+        const f = this.file(kind, side, o);
         this.made++;
         try {
             if (!exists(this.dir)) fs.mkdirSync(this.dir);
@@ -197,7 +215,6 @@ class FieldCache {
             fs.writeFileSync(f, Buffer.concat([head, Buffer.from(r.pixels.buffer, r.pixels.byteOffset, r.pixels.length)]));
             this._trim();
         } catch (e) { this.log.warn('kombi: Zwischenspeicher ' + e.message); }
-        return r;
     }
     _trim() {
         try {
@@ -238,6 +255,9 @@ class Kombi {
         this.intro = null; this.introNext = null; this.lastSt = { speed: 0, rpm: 0 };
         this.frameT = null; this.sent = { L: null, R: null };
         this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
+        // Bilder nebenbei rechnen (seit 1.9.6): sliceMs je Scheibe (0: am Stück, wie bis 1.9.5); pre: schon gerechnete
+        // Bilder (Schlüssel fieldKey), job: die laufende Rechnung
+        this.sliceMs = o.sliceMs > 0 ? o.sliceMs : 0; this.pre = {}; this.job = null;
         this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null, pic: null, picOff: 0, feed: '', feedT: null };
         // Statusdatei von Maps on cluster lesen: cb(state) mit "showing", "idle" ...; null, wenn sie fehlt oder unlesbar ist
         this.readFeed = o.readFeed || ((cb) => fs.readFile(WOC_STATUS, 'utf8', (e, s) => {
@@ -300,7 +320,7 @@ class Kombi {
             }
             if (!cr.cuts) this.log.warn('kombi: dieser Cluster-Renderer kennt keine Cut-outs (ältere Version): die freien Zonen hält nur die App selbst frei');
             this.old = !cr.cuts;
-            if (!this.refs) this._build();
+            if (!this.refs) this._buildSoon();
         }));
         cr.on('disconnected', () => { if (this.cr === cr) { this.ready = false; this.log.warn('kombi: Verbindung zum Cluster-Renderer weg, verbinde neu'); } });
         cr.on('target', (name, state, holder, reason, guideOff) => this._safe('target', () => {
@@ -495,10 +515,71 @@ class Kombi {
         this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms' + (this.cache ? ', ' + this.cache.summary() : '') + ')');
     }
 
-    /** vorberechnetes Bild (fields.js), aus dem Zwischenspeicher im Datenordner, sonst gerechnet und dort abgelegt */
+    /** vorberechnetes Bild (fields.js): schon nebenbei gerechnet (pre), aus dem Zwischenspeicher im Datenordner, sonst
+     * am Stück gerechnet und dort abgelegt */
     _field(kind, side, o) {
-        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : kind === 'backmask' ? F.backMask(o) : kind === 'bmwmask' ? F.bmwMask(o) : F.band(side, o));
+        const pre = this.pre[fieldKey(kind, side, o)];
+        if (pre) return pre;
+        const make = () => Art.run(F.make(kind, side, o));
         return this.cache ? this.cache.get(kind, side, o, make) : make();
+    }
+    /** die Bilder, die _build für o braucht: [kind, side] */
+    _need(o) {
+        const n = [['mask', 'L'], ['band', 'L'], ['mask', 'R'], ['band', 'R']];
+        if (mapOn(o)) {
+            n.push(['veil', 'L'], ['veil', 'R'], ['mapmask', 'C']);
+            if (o.map === 'always') n.push(['bmwmask', 'C']);
+            if (o.mapBack !== 'off') n.push(['backmask', 'C']);
+        }
+        return n;
+    }
+    /**
+     * Ebenen anlegen, sobald die Bilder da sind (seit 1.9.6): ohne sliceMs oder wenn alle gespeichert sind sofort; sonst
+     * rechnet ein Job die fehlenden in Zeitscheiben (je höchstens sliceMs am Stück, dann timer.set(0)) und legt danach
+     * an. Ein neuer Aufruf ersetzt den laufenden Job (schon gerechnete Bilder bleiben in pre).
+     */
+    _buildSoon() {
+        if (this.job) { this.timer.clear(this.job.t); this.job = null; }
+        const o = this.opts(), todo = this._need(o).filter((n) => {
+            const k = fieldKey(n[0], n[1], o);
+            if (this.pre[k]) return false;
+            const c = this.cache ? this.cache.read(n[0], n[1], o) : null;
+            if (c) this.pre[k] = c;
+            return !c;
+        });
+        if (!this.sliceMs || !todo.length) { this._buildNow(); return; }
+        const job = this.job = { o, todo, gen: null, t: null, t0: Date.now(), slices: 0, longest: 0 };
+        this.log.info('kombi: rechne ' + todo.length + ' Bilder nebenbei (' + todo.map((n) => n[0] + (n[1] === 'C' ? '' : ' ' + n[1])).join(', ') + ')');
+        const step = () => this._safe('bilder', () => {
+            if (this.job !== job) return;
+            const s0 = Date.now();
+            let last = s0;
+            while (job.todo.length && last - s0 < this.sliceMs) {
+                const n = job.todo[0];
+                if (!job.gen) job.gen = F.make(n[0], n[1], job.o);
+                const r = job.gen.next();
+                last = Date.now();
+                if (!r.done) continue;
+                this.pre[fieldKey(n[0], n[1], job.o)] = r.value;
+                if (this.cache) this.cache.put(n[0], n[1], job.o, r.value);
+                job.todo.shift(); job.gen = null;
+            }
+            job.slices++; job.longest = Math.max(job.longest, last - s0);
+            if (job.todo.length) { job.t = this.timer.set(step, 0); return; }
+            this.job = null;
+            this.log.info('kombi: Bilder nebenbei gerechnet (' + (Date.now() - job.t0) + ' ms in ' + job.slices + ' Scheiben, längste ' + job.longest + ' ms)');
+            this._buildNow();
+        });
+        job.t = this.timer.set(step, 0);
+    }
+    /** anlegen, wenn noch verbunden und nicht schon angelegt; danach brauchen die gerechneten Bilder keinen Speicher mehr.
+     * Haben sich die Einstellungen beim Rechnen geändert, fehlen Bilder: die rechnet erst ein neuer Job */
+    _buildNow() {
+        if (!this.cr || !this.ready || this.refs) return;
+        const o = this.opts();
+        if (this.sliceMs && this._need(o).some((n) => !this.pre[fieldKey(n[0], n[1], o)])) { this._buildSoon(); return; }
+        this._build();
+        this.pre = {};
     }
 
     /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
@@ -686,7 +767,7 @@ class Kombi {
         if (this._key(o) !== this.built) {
             this.log.info('kombi: Skala/Lage geändert, Ebenen neu');
             this._dropAll();
-            this._build();
+            this._buildSoon();
             return;
         }
         ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_bg', [o.bg ? 1 : 0]); });
@@ -1184,8 +1265,10 @@ class Kombi {
         this._blink(false);
         this._feedTimer(false);
         if (this.cr) { try { this._dropAll(); } catch (e) { /* weg */ } try { this.cr.close(); } catch (e) { /* zu */ } }
+        if (this.job) { this.timer.clear(this.job.t); this.job = null; }
+        this.pre = {};
         this.cr = null; this.refs = null; this.ready = false;
     }
 }
 
-module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS, ACC_GLIDE_MS, ACC_STEP_MS };
+module.exports = { SLICE_MS, fieldKey, Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS, ACC_GLIDE_MS, ACC_STEP_MS };

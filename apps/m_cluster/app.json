@@ -2,7 +2,7 @@
   "id": "m_cluster",
   "title": "M Kombi",
   "description": "Tacho und Drehzahlmesser im Stil der M-Modelle direkt im Kombi, mit Schaltanzeige und Startanimation, standardmäßig in Sport Individual. Dazu die Waze-Karte innen, Digitaltempo mit Abstandstempomat und eine Infokarte (Musik, Fahrt, Reifendruck). Braucht das Tool Cluster-Renderer (M Kombi).",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -41,7 +41,8 @@
     },
     "de.bmw.infotainment.vehicle.TPMS": {
       "_optional": "Reifendruck für die Zusatzanzeigen",
-      "statusTyrePressure": "rs"
+      "statusTyrePressure": "rs",
+      "statusTargetTyrePressure": "rs"
     },
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
       "_optional": "Titel, Interpret, Fortschritt und Albumcover der Musik für die Zusatzanzeigen",

@@ -824,6 +824,73 @@ check('Kombi: im Kombi mit Zwischenspeicher gleich wie ohne, beim zweiten Mal oh
     assert.strictEqual(c.cr.msgs.filter((m) => m.op === 'effect' || m.op === 'pixels').length, 0, 'beim Zeigen neu angelegt');
     assert(c.cr.msgs.some((m) => m.op === 'set' && m.o.visible === true), 'nicht gezeigt');
 });
+check('Bilder nebenbei (seit 1.9.6): in Zeitscheiben gerechnet, gleiche Pixel, erst danach angelegt; Zeigen wartet, Schließen bricht ab', () => {
+    const px = (msgs) => msgs.filter((m) => m.op === 'pixels').map((m) => m.n);
+    const build = (o, extra) => { const clk = { t: 1e6 }, w = kombiWith(o, clk, extra); w.k.prepare(); const cr = ClientMod.ClusterRender.last; cr.hello(HELLO); return { w, cr }; };
+    // eine Scheibe des Jobs (run(0) liefe alle durch: jede Scheibe stellt sich auf 0 ms)
+    const slice = (w) => { const t = w.k.job.t; w.q.splice(w.q.indexOf(t), 1); t.fn(); };
+    ['off', 'always'].forEach((map) => {
+        const o = { map, widgets: 'off' }, a = build(o), b = build(o, { sliceMs: 1 });
+        // nach dem Verbinden: noch nichts angelegt, ein Job läuft (je Scheibe ein Zeitgeber auf 0 ms)
+        assert(!b.w.k.refs && b.w.k.job, map + ': gleich angelegt');
+        assert.strictEqual(px(b.cr.msgs).length, 0, map + ': Bilder vor dem Rechnen geschickt');
+        // (mit Karte "überall" nicht gezeigt: gezeigt schickt sie die Maske der M-Anzeige statt BMWs, andere Pixel)
+        if (map === 'off') b.w.k.show(true, true);
+        assert(!b.cr.msgs.some((m) => m.op === 'effect'), map + ': beim Zeigen angelegt, bevor die Bilder da sind');
+        let slices = 0;
+        while (b.w.k.job && slices < 100000) { slice(b.w); slices++; }
+        assert(b.w.k.refs, map + ': nach dem Rechnen nicht angelegt');
+        assert.deepStrictEqual(px(b.cr.msgs), px(a.cr.msgs), map + ': andere Bilder');
+        a.cr.layers.forEach((l, ref) => { if (l.kind === 'asset') { const lb = b.cr.layers.get(ref); assert(lb && lb.px.equals(l.px), map + ': Bild ' + ref + ' anders'); } });
+        const done = b.w.logs.filter((m) => /Bilder nebenbei gerechnet/.test(m));
+        assert.strictEqual(done.length, 1, map + ': ' + b.w.logs.filter((m) => /Bilder/.test(m)));
+        assert(+/in (\d+) Scheiben/.exec(done[0])[1] >= 20, map + ': zu wenig Scheiben: ' + done[0]);
+        // das Zeigen von vorhin gilt: sichtbar angelegt; gerechnete Bilder danach freigegeben
+        if (map === 'off') assert(b.cr.msgs.some((m) => m.op === 'effect' && m.o.visible === true), map + ': nicht sichtbar angelegt');
+        assert.strictEqual(Object.keys(b.w.k.pre).length, 0, map + ': Bilder bleiben im Speicher');
+    });
+    // Schließen mitten im Rechnen: der Job ist weg, nichts wird mehr angelegt
+    const c = build({}, { sliceMs: 1 });
+    slice(c.w); slice(c.w); c.w.k.close();
+    assert(!c.w.k.job, 'Job läuft nach dem Schließen weiter'); c.w.run(1000);
+    assert(!c.cr.msgs.some((m) => m.op === 'effect'), 'nach dem Schließen angelegt');
+    // mit Zwischenspeicher: beim zweiten Mal ohne Job sofort angelegt
+    const dir = path.join(TMP, 'kslice-' + Date.now()); fs.mkdirSync(dir);
+    const d1 = build({}, { sliceMs: 1, cacheDir: dir });
+    while (d1.w.k.job) d1.w.run(0);
+    assert(d1.w.logs.some((m) => /Bilder 0 gespeichert, 4 neu gerechnet/.test(m)), d1.w.logs.filter((m) => /Bilder/.test(m)).join(' | '));
+    const d2 = build({}, { sliceMs: 1, cacheDir: dir });
+    assert(d2.w.k.refs && !d2.w.k.job, 'mit Zwischenspeicher nicht sofort angelegt');
+    assert(d2.w.logs.some((m) => /Bilder 4 gespeichert, 0 neu gerechnet/.test(m)), d2.w.logs.filter((m) => /Bilder/.test(m)).join(' | '));
+    // andere Skala während des Rechnens: was fehlt, rechnet ein neuer Job (nicht am Stück in _build)
+    let scale = 116;
+    const e = build({}, { sliceMs: 1, opts: () => ({ rpmMax: 8, redline: 7, bg: false, smooth: 'anim', emblem: true, fit: { scale, x: 0, y: 0 } }) });
+    slice(e.w); scale = 110;
+    while (e.w.k.job) e.w.run(0);
+    assert(e.w.k.refs, 'nach Wechsel nicht angelegt');
+    assert.strictEqual(e.w.logs.filter((m) => /rechne \d+ Bilder nebenbei/.test(m)).length, 2, e.w.logs.filter((m) => /Bilder/.test(m)).join(' | '));
+});
+check('Bilder in Stücken (seit 1.9.6): Generator gleich wie am Stück; Flächen in Streifen gleich wie in einem Zug', () => {
+    const Art = require(path.join(APP, 'art')), o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    [['mask', 'L'], ['band', 'R'], ['veil', 'L'], ['bmwmask', 'C']].forEach((n) => {
+        const g = F.make(n[0], n[1], o); let steps = 0, r = g.next();
+        while (!r.done) { steps++; r = g.next(); }
+        const whole = n[0] === 'bmwmask' ? F.bmwMask() : n[0] === 'mask' ? F.mask(n[1], o) : n[0] === 'band' ? F.band(n[1], o) : F.veil(n[1], o);
+        assert(r.value.pixels.equals(whole.pixels), n.join(' ') + ': anders');
+        if (n[0] !== 'bmwmask') assert(steps >= 20, n.join(' ') + ': nur ' + steps + ' Schritte');
+    });
+    const { Canvas } = require(path.join(ROOT, 'kit', 'runtime', 'canvas'));
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 20; n++) {
+        const pts = []; for (let i = 0; i < 12; i++) pts.push([rnd() * 300 - 20, rnd() * 260 - 20]);
+        const a = new Canvas(260, 220), b = new Canvas(260, 220), L = Art.later(b);
+        a.clear([0, 0, 0, 255]); b.clear([0, 0, 0, 255]);
+        a.fill(pts, [200, 120, 40, 200]); L.fill(pts, [200, 120, 40, 200]);
+        assert(L.ops.length > 2, 'nicht in Streifen');
+        Art.run(Art.replay(L));
+        assert(Buffer.from(a.d.buffer).equals(Buffer.from(b.d.buffer)), 'Fläche ' + n + ' in Streifen anders');
+    }
+});
 check('Kartenmodus: Seitenfläche innen durchsichtig, an den Ziffern deckend mit kurzem Schatten (art.veil)', () => {
     const Art = require(path.join(APP, 'art')), M = Gm.MAP_RECT, V = Art.VEIL;
     ['L', 'R'].forEach((side) => {
@@ -1022,6 +1089,18 @@ check('Zusatzwerte (info.js): Reichweite, Schnitt, Außentemperatur, Reifendruck
     // Reifendruck in der Einheit des Autos (x 0,1): bar, psi, kPa -> bar
     assert(Math.abs(Info.barOf(24) - 2.4) < 1e-9); assert(Math.abs(Info.barOf(348) - 2.4) < 0.01); assert(Math.abs(Info.barOf(2400) - 2.4) < 1e-9);
     assert.strictEqual(Info.barOf(0), null); assert.strictEqual(Info.tyresOf({}), null);
+    // Solldruck (seit 1.9.6): 65535 = kein Wert; die Skala, die zum Istdruck passt (kalt etwas unter warm)
+    assert.strictEqual(Info.targetRawOf({ targetPressureTyreFLH: 65535, targetPressureTyreFRH: 65535, targetPressureTyreRLH: 65535, targetPressureTyreRRH: 65535 }), null);
+    const ist = { fl: 2.4, fr: 2.4, rl: 2.5, rr: 2.5 }, raw = (a, b) => Info.targetRawOf({ targetPressureTyreFLH: a, targetPressureTyreFRH: a, targetPressureTyreRLH: b, targetPressureTyreRRH: b });
+    const T = (r) => { const t = Info.targetOf(r, ist); return t && [t.fl, t.rl, t.scale].join(' '); };
+    assert.strictEqual(T(raw(230, 250)), '2.3 2.5 0,01 bar (kPa)');
+    assert.strictEqual(T(raw(23, 25)), '2.3 2.5 0,1 bar');
+    assert.strictEqual(T(raw(2300, 2500)), '2.3 2.5 mbar');
+    assert.strictEqual(T(raw(334, 363)), '2.3 2.5 0,1 psi');
+    assert.strictEqual(T(raw(9, 9)), null, 'passt zu keiner Skala');
+    assert.strictEqual(Info.targetOf(raw(230, 250), null), null, 'ohne Istdruck');
+    const tl = Info.targetOf(Info.targetRawOf({ targetPressureTyreFLH: 230, targetPressureTyreRRH: 65535 }), ist);
+    assert.strictEqual(tl.fl, 2.3); assert.strictEqual(tl.rr, null);
     // Musik: Zeilen nach Typ (Titel 3, Interpret 1; auch als Name), Fortschritt in s oder ms
     assert.deepStrictEqual(Info.hmiMetaOf({ firstLineText: 'Queen', firstLineType: 1, secondLineText: 'Bohemian Rhapsody\u0000', secondLineType: 'TITLE' }), { title: 'Bohemian Rhapsody', artist: 'Queen' });
     assert.deepStrictEqual(Info.progressOf({ elapsed: 30, total: 240, hasProgress: true }), { elapsed: 30000, total: 240000 });
@@ -1038,6 +1117,12 @@ check('Zusatzwerte (info.js): Reichweite, Schnitt, Außentemperatur, Reifendruck
     info.start(); info.start();
     assert.strictEqual(inst[Info.IF.hmi].i, 'HMI_CID'); assert.strictEqual(inst[Info.IF.cp].i, 'CarPlayMedia');
     assert(inst[Info.IF.tpms].opts && inst[Info.IF.tpms].opts.pollMs >= 5000, 'Reifendruck ohne Abfrage');
+    // Solldruck (seit 1.9.6) im selben Abo; erst mit Istdruck gedeutet
+    assert.strictEqual(typeof h[Info.IF.tpms].statusTargetTyrePressure, 'function', 'Solldruck nicht abonniert');
+    h[Info.IF.tpms].statusTargetTyrePressure({ targetPressureTyreFLH: 230, targetPressureTyreFRH: 230, targetPressureTyreRLH: 250, targetPressureTyreRRH: 250 });
+    assert.strictEqual(info.data().tyreTarget, null, 'Solldruck ohne Istdruck gedeutet');
+    h[Info.IF.tpms].statusTyrePressure({ actualValuePressureTyreFLH: 24, actualValuePressureTyreFRH: 24, actualValuePressureTyreRLH: 25, actualValuePressureTyreRRH: 25 });
+    assert.strictEqual(info.data().tyreTarget.rl, 2.5);
     h[Info.IF.hmi].playerMetadata({ firstLineText: 'Titel', firstLineType: 3, secondLineText: 'Band', secondLineType: 1 });
     h[Info.IF.hmi].trackProgress({ elapsed: 10, total: 200 });
     assert.strictEqual(info.data().media.playing, false, 'spielt ohne Bewegung');
@@ -1105,6 +1190,13 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     assert.strictEqual(pOk.l2, 'In Ordnung'); assert.strictEqual(st(pOk), 'ok ok ok ok'); assert.deepStrictEqual(pOk.c2, Wg.TP_COL.ok);
     assert.strictEqual(Wg.tyreState(1.4, 2.4), 'alarm'); assert.strictEqual(Wg.tyreState(2.0, 2.3), 'low', 'schleichender Verlust');
     assert.strictEqual(Wg.tyreState(2.1, 2.3), 'ok'); assert.strictEqual(Wg.tyreState(null, 2.3), 'none'); assert.strictEqual(Wg.tyreState(2.3, null), 'ok');
+    // mit BMWs Solldruck (seit 1.9.6): orange 0,2 bar darunter, rot 20 % darunter; in Ordnung steht er je Achse da
+    assert.strictEqual(Wg.tyreState(2.4, 2.4, 2.6), 'low', '0,2 unter Soll'); assert.strictEqual(Wg.tyreState(2.45, 2.45, 2.6), 'ok');
+    assert.strictEqual(Wg.tyreState(2.0, 2.0, 2.6), 'alarm', '23 % unter Soll'); assert.strictEqual(Wg.tyreState(2.3, 2.3, null), 'ok');
+    const pSoll = Wg.card('tpms', Object.assign({}, x, { info: { tyres: { fl: 2.4, fr: 2.4, rl: 2.6, rr: 2.6 }, tyreTarget: { fl: 2.3, fr: 2.3, rl: 2.5, rr: 2.5, scale: 'x' } } }));
+    assert.strictEqual(pSoll.l2, 'Soll 2,3 / 2,5'); assert.strictEqual(st(pSoll), 'ok ok ok ok');
+    const pUnter = Wg.card('tpms', Object.assign({}, x, { info: { tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 2.6 }, tyreTarget: { fl: 2.3, fr: 2.3, rl: 2.6, rr: 2.6, scale: 'x' } } }));
+    assert.strictEqual(pUnter.l2, 'Druck prüfen'); assert.strictEqual(st(pUnter), 'ok ok low ok');
     const pBad = Wg.card('tpms', Object.assign({}, x, { info: { tyres: { fl: 1.3, fr: 2.4, rl: null, rr: 2.4 } } }));
     assert.strictEqual(pBad.l2, 'Druck zu niedrig'); assert.strictEqual(st(pBad), 'alarm ok none ok'); assert.strictEqual(pBad.tyres.rl.v, '–');
     // grün, orange, rot wirklich so; die Farben unterscheidbar

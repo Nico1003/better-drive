@@ -15,6 +15,9 @@
  *                        immer so groß wie bei kaltem Öl (warm.coldest), gezeichnet ab der Grenze lim (x1000, Warmlauf;
  *                        ohne: o.redline): so kommen beim Warmwerden nur neue Pixel, kein neues Rechteck
  * Die r8-Bilder je Seite haben die Größe von geometry.screenRect(side).scr.
+ * make(kind, side, o) (seit 1.9.6): dasselbe als Generator, der nach jeder Zeile oder jedem Zeichenschritt anhält
+ * (art.run), für cluster.js zum Rechnen in Zeitscheiben; kind wie im Zwischenspeicher: mask, band, veil, mapmask,
+ * backmask, bmwmask. Die Funktionen oben rechnen am Stück, mit denselben Pixeln.
  */
 const Gm = require('./geometry');
 const Art = require('./art');
@@ -22,22 +25,32 @@ const Warm = require('./warm');
 const View = require('./view');
 const { Canvas } = require('./kit/canvas');
 
-function r8(side, o, draw) {
-    const R = Gm.screenRect(side, o).scr, cv = new Canvas(R.w, R.h);
+function* r8G(side, o, draw) {
+    const R = Gm.screenRect(side, o).scr, cv = new Canvas(R.w, R.h), L = Art.later(cv);
     cv.clear([0, 0, 0, 255]);
-    draw(Art.sideS(cv, side, Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y })));
-    const px = Buffer.alloc(R.w * R.h);
-    for (let i = 0; i < px.length; i++) px[i] = cv.d[i * 4];
-    return { w: R.w, h: R.h, pixels: px };
+    yield;
+    draw(Art.sideS(L, side, Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y })));
+    yield* Art.replay(L);
+    return { w: R.w, h: R.h, pixels: yield* Art.redOf(cv) };
 }
 const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
 
-function mask(side, o) { return Art.mask(side, o); }
-function veil(side, o) { return Art.veil(side, o); }
-function mapMask(o) { const m = Art.mapMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
-function backMask(o) { const m = Art.backMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
-function bmwMask() { const m = Art.bmwMask(); return { w: m.w, h: m.h, pixels: m.pixels }; }
-function band(side, o) { return r8(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true)); }
+const plain = (m) => ({ w: m.w, h: m.h, pixels: m.pixels });
+function* make(kind, side, o) {
+    if (kind === 'mask') return yield* Art.maskG(side, o);
+    if (kind === 'veil') return yield* Art.veilG(side, o);
+    if (kind === 'mapmask') return plain((yield* Art.mapMasksG(o)).map);
+    if (kind === 'backmask') return plain((yield* Art.mapMasksG(o)).back);
+    if (kind === 'bmwmask') return plain(yield* Art.bmwMaskG());
+    if (kind === 'band') return yield* r8G(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true));
+    throw new Error('unbekanntes Bild ' + kind);
+}
+function mask(side, o) { return Art.run(make('mask', side, o)); }
+function veil(side, o) { return Art.run(make('veil', side, o)); }
+function mapMask(o) { return Art.run(make('mapmask', 'C', o)); }
+function backMask(o) { return Art.run(make('backmask', 'C', o)); }
+function bmwMask() { return Art.run(make('bmwmask', 'C', {})); }
+function band(side, o) { return Art.run(make('band', side, o)); }
 
 /** kleines farbiges Bild: box in Zeichenkoordinaten, gezeichnet eingepasst; box der Rückgabe = Bildschirm */
 function rgba(side, box, o, draw) {
@@ -59,4 +72,4 @@ function rpmZone(o, lim) {
     return rgba('R', box, o, (S) => Art.rpmZone(S, Object.assign({}, z, { redline: red })));
 }
 
-module.exports = { mask, band, veil, mapMask, backMask, bmwMask, rpmZone, zoneBox };
+module.exports = { make, mask, band, veil, mapMask, backMask, bmwMask, rpmZone, zoneBox };

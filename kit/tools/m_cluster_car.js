@@ -217,6 +217,8 @@ const car = {
     oil: 40, range: 540, odo: 23817,
     // für die Zusatzanzeigen (1.7.0)
     coolant: 60, consumption: 6.4, avgSpeed: 47, tyres: { fl: 2.5, fr: 2.5, rl: 2.4, rr: 2.4 },
+    // Solldruck (seit 1.9.6): im Auto gefunden (TargetTyrePressureWrapper), die Einheit geraten (hier 0,01 bar)
+    target: { front: 2.3, rear: 2.3 },
     // src 'cp' (seit 1.7.5, wie im Auto mit CarPlay laut QR-Log): BMW meldet nur Interpret und Album, CarPlay den Titel mit
     // Namen als Schlüssel ({ stringValue }) und das Cover als Datei; 'hmi': Radio/USB mit Titelzeile und Cover in Stücken
     media: { on: true, playing: true, i: 0, elapsed: 47, src: 'cp', cover: true },
@@ -325,6 +327,7 @@ function sendSlow() {
     call('de.bmw.infrastructure.EnvironmentalInformation', 'ExteriorTemperature', { temperatureExterior: Math.round((car.outside + 40) * 2) });
     const T = car.tyres;
     call('de.bmw.infotainment.vehicle.TPMS', 'statusTyrePressure', { actualValuePressureTyreFLH: Math.round(T.fl * 10), actualValuePressureTyreFRH: Math.round(T.fr * 10), actualValuePressureTyreRLH: Math.round(T.rl * 10), actualValuePressureTyreRRH: Math.round(T.rr * 10) });
+    call('de.bmw.infotainment.vehicle.TPMS', 'statusTargetTyrePressure', { targetPressureTyreFLH: Math.round(car.target.front * 100), targetPressureTyreFRH: Math.round(car.target.front * 100), targetPressureTyreRLH: Math.round(car.target.rear * 100), targetPressureTyreRRH: Math.round(car.target.rear * 100) });
     // Musik: je Sekunde eine Meldung des Fortschritts (in Sekunden, wie BMWs HMI; im Auto als Text), bei CarPlay dazu
     // dessen Spielzeit in ms
     const m = car.media, t = TRACKS[m.i % TRACKS.length];

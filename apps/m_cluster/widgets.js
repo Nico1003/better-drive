@@ -63,16 +63,18 @@ const ease = (k) => 1 - Math.pow(1 - k, 3);
 const COLD_OIL = 75;
 const LOW_BAR = 1.8;
 /* Reifendruck (Bild seit 1.9.0): rot unter ALARM bar; orange unter LOW_BAR oder DIFF bar weniger als das Rad auf derselben
- * Achse (schleichender Verlust); sonst grün; ohne Wert grau. Das Auto von oben TP.w x TP.h, die Achsen bei FRONT und
+ * Achse (schleichender Verlust); sonst grün; ohne Wert grau. Kennt die App BMWs Solldruck (seit 1.9.6, info.targetOf),
+ * zählt auch er: orange UNDER bar darunter, rot SHORT (Anteil) darunter. Das Auto von oben TP.w x TP.h, die Achsen bei FRONT und
  * REAR (px von oben), die Räder RW x RH im Abstand AX von der Mitte; die Werte daneben in Spalten VAL breit. */
-const TP = { w: 120, h: 152, front: 36, rear: 116, ax: 34, rw: 14, rh: 32, val: 66, alarm: 1.5, diff: 0.3 };
+const TP = { w: 120, h: 152, front: 36, rear: 116, ax: 34, rw: 14, rh: 32, val: 66, alarm: 1.5, diff: 0.3, under: 0.2, short: 0.2 };
 const TP_COL = { ok: [0.30, 0.85, 0.42, 1], low: [1, 0.6, 0.1, 1], alarm: [1, 0.25, 0.2, 1], none: [0.45, 0.48, 0.52, 1],
     body: [0.2, 0.23, 0.27, 0.95], line: [0.72, 0.76, 0.81, 1], glass: [0.07, 0.09, 0.12, 1] };
-/** Zustand eines Rads: v bar, w Rad auf derselben Achse */
-function tyreState(v, w) {
+/** Zustand eines Rads: v bar, w Rad auf derselben Achse, s Solldruck des Rads (bar, oder keiner) */
+function tyreState(v, w, s) {
     if (typeof v !== 'number' || !isFinite(v)) return 'none';
-    if (v < TP.alarm) return 'alarm';
-    if (v < LOW_BAR || (typeof w === 'number' && isFinite(w) && w - v >= TP.diff - 1e-9)) return 'low';
+    const soll = typeof s === 'number' && isFinite(s) && s > 0;
+    if (v < TP.alarm || (soll && v < s * (1 - TP.short) - 1e-9)) return 'alarm';
+    if (v < LOW_BAR || (typeof w === 'number' && isFinite(w) && w - v >= TP.diff - 1e-9) || (soll && s - v >= TP.under - 1e-9)) return 'low';
     return 'ok';
 }
 const COL = {
@@ -279,13 +281,16 @@ function card(kind, x, coldOil) {
     };
     const tpms = () => {
         // seit 1.9.0 als Bild: das Auto von oben, die Räder grün/orange/rot, der Druck daneben, darunter der Zustand
-        const t = i.tyres;
+        const t = i.tyres, sv = i.tyreTarget || {};
         if (!t) return null;
         const mate = { fl: 'fr', fr: 'fl', rl: 'rr', rr: 'rl' }, tyres = {};
-        Object.keys(mate).forEach((k) => { tyres[k] = { v: has(t[k]) ? de(t[k], 1) : '–', s: tyreState(t[k], t[mate[k]]) }; });
+        Object.keys(mate).forEach((k) => { tyres[k] = { v: has(t[k]) ? de(t[k], 1) : '–', s: tyreState(t[k], t[mate[k]], sv[k]) }; });
         const ss = Object.keys(tyres).map((k) => tyres[k].s);
         const worst = ss.indexOf('alarm') >= 0 ? 'alarm' : ss.indexOf('low') >= 0 ? 'low' : 'ok';
-        const l2 = worst === 'alarm' ? 'Druck zu niedrig' : worst === 'low' ? 'Druck prüfen' : 'In Ordnung';
+        // mit Solldruck (seit 1.9.6) steht er unter dem Bild, je Achse (vorn / hinten), wenn alles in Ordnung ist
+        const axle = (a, b) => (has(sv[a]) ? de(sv[a], 1) : has(sv[b]) ? de(sv[b], 1) : '');
+        const soll = i.tyreTarget ? [axle('fl', 'fr'), axle('rl', 'rr')].filter((x) => x) : [];
+        const l2 = worst === 'alarm' ? 'Druck zu niedrig' : worst === 'low' ? 'Druck prüfen' : soll.length ? 'Soll ' + soll.join(' / ') : 'In Ordnung';
         return { kind: 'tpms', head: 'REIFENDRUCK  ·  BAR', l1: '', l2, l3: '', foot: '', c1: COL.text, c2: TP_COL[worst], bar: null,
             center: true, tyres, worst };
     };

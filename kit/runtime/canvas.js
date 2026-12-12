@@ -396,14 +396,17 @@ class Canvas {
     /**
      * Several polygons as one shape, even-odd over all their edges: polygons side by side (a shape cut into triangles)
      * fill with no seam where they meet. polys = [[[x,y],...],...]
+     * rows = [ya, yb): only the pixel rows ya <= y < yb (each row is filled on its own, so a shape filled in bands
+     * gets the same pixels as in one go; for apps that draw in time slices)
      */
-    fillPolys(polys, c) {
+    fillPolys(polys, c, rows) {
         polys = (polys || []).filter((q) => q && q.length >= 3);
         if (!polys.length) return this;
         c = rgba(c);
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         polys.forEach((q) => q.forEach((p) => { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }));
-        const X0 = Math.max(0, Math.floor(x0)), X1 = Math.min(this.w, Math.ceil(x1)), Y0 = Math.max(0, Math.floor(y0)), Y1 = Math.min(this.h, Math.ceil(y1));
+        const X0 = Math.max(0, Math.floor(x0)), X1 = Math.min(this.w, Math.ceil(x1));
+        const Y0 = Math.max(0, Math.floor(y0), rows ? rows[0] : 0), Y1 = Math.min(this.h, Math.ceil(y1), rows ? rows[1] : Infinity);
         if (X1 <= X0 || Y1 <= Y0) return this;
         const S = 4, acc = new Float32Array(X1 - X0), xs = [];
         const span = (l, r) => {
@@ -412,18 +415,18 @@ class Canvas {
         };
         // the edges each row can cross (pairs a, b, in polygon order): a sub-row tests only those, not every edge of a
         // long outline (same test and crossing as before, so the same pixels)
-        const rows = new Array(Y1 - Y0);
+        const byRow = new Array(Y1 - Y0);
         for (const pts of polys) {
             const n = pts.length;
             for (let i = 0; i < n; i++) {
                 const a = pts[i], b = pts[(i + 1) % n];
                 if (a[1] === b[1]) continue;
                 const lo = Math.max(Y0, Math.floor(Math.min(a[1], b[1]))), hi = Math.min(Y1 - 1, Math.floor(Math.max(a[1], b[1])));
-                for (let r = lo; r <= hi; r++) (rows[r - Y0] || (rows[r - Y0] = [])).push(a, b);
+                for (let r = lo; r <= hi; r++) (byRow[r - Y0] || (byRow[r - Y0] = [])).push(a, b);
             }
         }
         for (let py = Y0; py < Y1; py++) {
-            const E = rows[py - Y0];
+            const E = byRow[py - Y0];
             if (!E) continue;
             acc.fill(0);
             for (let k = 0; k < S; k++) {

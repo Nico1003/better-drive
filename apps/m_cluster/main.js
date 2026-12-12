@@ -48,7 +48,7 @@
 const mgu = require('./kit/mgu');
 const Car = require('./kit/car');
 const Engine = require('./kit/engine');
-const { Kombi } = require('./cluster');
+const { Kombi, SLICE_MS } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
@@ -56,7 +56,7 @@ const { Acc } = require('./acc');
 const AccScan = require('./accscan');
 const Warm = require('./warm');
 
-const VERSION = '1.9.5';
+const VERSION = '1.9.6';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -267,7 +267,8 @@ function makeCore(host) {
         kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
-    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra, acc: () => acc.state(),
+    // sliceMs: fehlende Bilder nebenbei rechnen (seit 1.9.6), die App steht dabei nicht mehr still
+    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, sliceMs: SLICE_MS, extra, acc: () => acc.state(),
         // Öltemperatur für den Warmlauf (nur echte Daten)
         oil: () => { const d = car.data(); return d.demo ? null : d.oil; } });
     // Tempomat geändert: Marke am Tacho und Zeile unter dem Digitaltempo gleich nachziehen (nicht erst im Takt)

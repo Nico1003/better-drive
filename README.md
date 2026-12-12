@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.5 |
+| M Kombi (App) | 1.9.6 |
 | Cluster-Renderer (M Kombi) | 0.9.1004 |
 | Maps on cluster (M Kombi) | 0.16.1003 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -250,6 +250,12 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.6:** Solldruck und keine Hänger mehr beim Rechnen. Die Reifenkarte kennt jetzt BMWs Solldruck (im
+Katalog des Autos gefunden). Mit ihm wird ein Rad schon 0,2 bar darunter orange und 20 % darunter rot, und im
+Normalfall steht „Soll 2,3 / 2,5“ da. Die Einheit erkennt die App am Istdruck und schreibt sie ins Protokoll. Fehlt das
+Feld, bleibt alles wie bisher. Nach einem Update rechnet die App die Bilder der Instrumente nebenbei in kurzen
+Zeitscheiben, statt dafür einige Sekunden stillzustehen; Pixel für Pixel gleich. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.5:** schneller und ohne Hänger. Nach einem Update rechnete das Auto die Bilder der Instrumente 10–12 s
 lang, in denen die App stand; die Rechnung braucht jetzt am PC die Hälfte (430 → 216 ms), Pixel für Pixel gleich. Den

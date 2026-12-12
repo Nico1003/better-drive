@@ -12,6 +12,10 @@
  *   EnvironmentalInformation.ExteriorTemperature   temperatureExterior x 0.5 - 40 (°C)
  *   TPMS.statusTyrePressure              actualValuePressureTyreFLH/FRH/RLH/RRH x 0.1 in der Einheit des Autos: 0,5-6,5
  *                                        bar, 7-65 psi, 65-600 kPa (umgerechnet in bar); nur Abfrage (pollMs)
+ *   TPMS.statusTargetTyrePressure        Solldruck (seit 1.9.6; Typ TargetTyrePressureWrapper aus dem Katalog, QR-Log
+ *                                        11.12.2026): targetPressureTyreFLH/FRH/RLH/RRH, UInt16, 65535 = kein Wert. Der
+ *                                        Name des Felds ist erschlossen (im Log abgeschnitten, nach BMWs Muster status +
+ *                                        Typ), die Einheit unbekannt: targetOf nimmt die Skala, die zum Istdruck passt
  *   HmiMediaState.playerMetadata (Instanz HMI_CID)   firstLineText / secondLineText mit firstLineType / secondLineType
  *                                        (1 Interpret, 2 Album, 3 Titel; auch als Name). Im Auto (QR-Log 1.7.4) bei
  *                                        CarPlay nur "ARTIST" und "ALBUM", kein Titel: dann gilt der Titel von CarPlay
@@ -92,6 +96,34 @@ function barOf(raw) {
     if (v >= 7 && v <= 65) return v / 14.5038;
     if (v > 65 && v <= 600) return v / 100;
     return null;
+}
+/** Rohwerte des Solldrucks { fl, fr, rl, rr } (null: kein Wert, 65535 oder 0) */
+function targetRawOf(v) {
+    if (!v || typeof v !== 'object') return null;
+    const one = (x) => { const n = num(x); return n !== null && n > 0 && n < 65535 ? n : null; };
+    const t = { fl: one(v.targetPressureTyreFLH), fr: one(v.targetPressureTyreFRH), rl: one(v.targetPressureTyreRLH), rr: one(v.targetPressureTyreRRH) };
+    return t.fl === null && t.fr === null && t.rl === null && t.rr === null ? null : t;
+}
+/* Skalen, in denen der Solldruck kommen könnte (Rohwert x f = bar): 0,1 / 0,01 / 0,001 bar, 0,1 / 1 psi */
+const TARGET_SCALES = [[0.1, '0,1 bar'], [0.01, '0,01 bar (kPa)'], [0.001, 'mbar'], [0.1 / 14.5038, '0,1 psi'], [1 / 14.5038, 'psi']];
+/**
+ * Solldruck in bar { fl, fr, rl, rr, scale } aus den Rohwerten raw, mit der Skala, bei der er am besten zum Istdruck
+ * tyres (bar) passt: Soll durch Ist im Mittel zwischen 0,75 und 1,35 (warm ist der Istdruck etwas höher als der kalte
+ * Solldruck), am nächsten an 1. Passt keine oder fehlt der Istdruck: null (dann gelten die festen Grenzen).
+ */
+function targetOf(raw, tyres) {
+    if (!raw || !tyres) return null;
+    let best = null;
+    TARGET_SCALES.forEach((sc) => {
+        const r = [];
+        ['fl', 'fr', 'rl', 'rr'].forEach((k) => { if (raw[k] !== null && typeof tyres[k] === 'number' && tyres[k] > 0) r.push(raw[k] * sc[0] / tyres[k]); });
+        if (!r.length) return;
+        const m = r.reduce((a, b) => a + b, 0) / r.length, d = Math.abs(Math.log(m));
+        if (m >= 0.75 && m <= 1.35 && (!best || d < best.d)) best = { d, sc };
+    });
+    if (!best) return null;
+    const bar = (x) => (x === null ? null : Math.round(x * best.sc[0] * 100) / 100);
+    return { fl: bar(raw.fl), fr: bar(raw.fr), rl: bar(raw.rl), rr: bar(raw.rr), scale: best.sc[1] };
 }
 function tyresOf(v) {
     if (!v || typeof v !== 'object') return null;
@@ -185,7 +217,8 @@ class Info {
     constructor(o) {
         this.log = o.log; this.signals = o.signals; this.clock = o.clock || Date.now;
         this.started = false;
-        this.v = { range: null, consumption: null, avgSpeed: null, outside: null, tyres: null };
+        this.v = { range: null, consumption: null, avgSpeed: null, outside: null, tyres: null, targetRaw: null };
+        this.targetLog = '';
         this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0, cpTitle: '', cpAt: 0, hmiAt: 0 };
         this.rev = 0;      // zählt jede Änderung (die Anzeigen schreiben nur bei neuer Nummer)
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
@@ -212,7 +245,7 @@ class Info {
             statusBordcomputerAverage: (v) => { this._put('consumption', consumptionOf(v)); this._put('avgSpeed', avgSpeedOf(v)); },
         });
         w(IF.env, '1', { ExteriorTemperature: (v) => this._put('outside', outsideOf(v)) });
-        w(IF.tpms, '1', { statusTyrePressure: (v) => this._put('tyres', tyresOf(v)) }, { pollMs: TPMS_POLL_MS });
+        w(IF.tpms, '1', { statusTyrePressure: (v) => this._put('tyres', tyresOf(v)), statusTargetTyrePressure: (v) => this._put('targetRaw', targetRawOf(v)) }, { pollMs: TPMS_POLL_MS });
         w(IF.hmi, 'HMI_CID', { playerMetadata: (v) => this._meta(hmiMetaOf(v), 'hmi'), trackProgress: (v) => { const p = progressOf(v); if (p) this.m.hmiAt = this.clock(); this._progress(p); }, coverArt: (v) => this.cover.feed(v) });
         w(IF.cp, 'CarPlayMedia', {
             currentItemMetadata: (v) => { const m = cpMetaOf(v); if (m) { this.m.cpTitle = m.title; this.m.cpAt = this.clock(); } this._meta(m, 'cp'); if (m && m.file) this.cover.file(m.file); },
@@ -308,9 +341,12 @@ class Info {
 
     /** Stand für die Anzeigen */
     data() {
-        const now = this.clock(), e = this._elapsedAt(now);
+        const now = this.clock(), e = this._elapsedAt(now), target = targetOf(this.v.targetRaw, this.v.tyres);
+        // einmal je neuer Deutung ins Protokoll: so zeigt das QR-Log, ob die Skala des Solldrucks stimmt
+        const tl = target ? target.scale + ': ' + [target.fl, target.fr, target.rl, target.rr].join('/') : this.v.targetRaw ? 'passt nicht' : '';
+        if (tl && tl !== this.targetLog) { this.targetLog = tl; this.log.info('zusatz: Solldruck ' + (target ? [target.fl, target.fr, target.rl, target.rr].join(' / ') + ' bar (Rohwert in ' + target.scale + ')' : 'passt zu keiner Skala: ' + JSON.stringify(this.v.targetRaw) + ', Ist ' + JSON.stringify(this.v.tyres))); }
         return {
-            range: this.v.range, consumption: this.v.consumption, avgSpeed: this.v.avgSpeed, outside: this.v.outside, tyres: this.v.tyres,
+            range: this.v.range, consumption: this.v.consumption, avgSpeed: this.v.avgSpeed, outside: this.v.outside, tyres: this.v.tyres, tyreTarget: target,
             media: { title: this.m.title, artist: this.m.artist, src: this.m.src, playing: this.playing(now), elapsed: e, total: this.m.total, changed: this.m.changed, cover: this.m.title ? this.cover.current : null },
             bc: this.bc,
             rev: this.rev,
@@ -318,4 +354,4 @@ class Info {
     }
 }
 
-module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };
+module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, targetRawOf, targetOf, TARGET_SCALES, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };
