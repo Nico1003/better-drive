@@ -1,4 +1,6 @@
-<h1 align="center">Sound Drive · M Kombi · Maps im Vollbild</h1>
+<h1 align="center">Better Drive</h1>
+
+<p align="center"><b>Sound Drive · M Kombi · Maps im Vollbild</b></p>
 
 <p align="center">
   <b>Für BMW mit iDrive 7 (MGU): echter Motorsound aus den eigenen Lautsprechern, ein Kombi im Stil der M-Modelle und
@@ -213,7 +215,8 @@ iDrive 7. Details: [docs/m_cluster.md](docs/m_cluster.md#waze-karte-im-vollbild-
 Voraussetzung ist ein iDrive 7 (MGU) mit Root-Zugang und installiertem
 [MGU Store](https://github.com/robertnisipeanu/mgu-store).
 
-1. Im MGU Store dieses Repository als Quelle hinzufügen: `Nico1003/sound-drive`
+1. Im MGU Store dieses Repository als Quelle hinzufügen: `Nico1003/better-drive` (bis 14.12.2026 hieß es
+   `Nico1003/sound-drive`; GitHub leitet den alten Namen weiter)
 2. **Sound Drive:** installieren, das Tool **Sound Drive Audio** kommt als Abhängigkeit automatisch mit. App öffnen,
    **Testsound** drücken – fertig.
 3. **M Kombi:** installieren, dazu aus dieser Quelle das Werkzeug **Cluster-Renderer (M Kombi)**.
@@ -223,7 +226,7 @@ Voraussetzung ist ein iDrive 7 (MGU) mit Root-Zugang und installiertem
 
 Updates kommen über den Store. Klappt bei Sound Drive etwas nicht: In der Statuszeile sollte „In der CarPlay-Musik“
 oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen, ein Foto machen und gern ein
-[Issue](https://github.com/Nico1003/sound-drive/issues) mit dem Foto anlegen (bei M Kombi mit einem Foto des QR-Logs).
+[Issue](https://github.com/Nico1003/better-drive/issues) mit dem Foto anlegen (bei M Kombi mit einem Foto des QR-Logs).
 
 ## Versionen
 
