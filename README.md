@@ -243,6 +243,11 @@ zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
 
+**Kombi-Werkzeuge 0.9.1007 / 0.16.1006** (Original `2cafdd6`): weniger Datenverkehr für die Karte im Kombi. Der
+Renderer schreibt nur noch, was sich geändert hat, und Maps on cluster überspringt veraltete Bilder vom Handy; das
+entlastet das WLAN, das sich die Karte mit der Musik teilt. Dazu bleibt BMWs Abbiegebox nach einer Gurtwarnung wieder
+verborgen. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht geprüft.
+
 **Kombi-Werkzeuge 0.9.1004 / 0.16.1003** (Cluster-Renderer / Maps on cluster der M Kombi, Original `b2472d1`):
 gegen stockende CarPlay-Musik schickt das Handy die Karte fürs Kombi nur noch mit höchstens 30 statt 60 Bildern je
 Sekunde (die Karte teilt sich das WLAN mit dem Ton; bei unserer größeren Karte zählt das doppelt; Maps on cluster 0.16.2,

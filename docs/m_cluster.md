@@ -573,8 +573,18 @@ Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertn
 - **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
   Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.16.3 → 0.16.1003, braucht unseren
   Cluster-Renderer.
-- **Stand:** seit 12.12.2026 Original `b2472d1` (Cluster-Renderer 0.9.4, Maps on cluster 0.16.3; vorher `1ab584a`
+- **Stand:** seit 14.12.2026 Original `2cafdd6` (Cluster-Renderer 0.9.7, Maps on cluster 0.16.6 → bei uns 0.9.1007 /
+  0.16.1006; vorher `b2472d1` mit 0.9.4 / 0.16.3, davor `1ab584a`
   mit 0.9.4 / 0.16.1, davor `067c04a` mit 0.9.3 / 0.15.2, davor `547f0e2` mit 0.8.25 / 0.14.31).
+  Neu im Original seit `b2472d1`: weniger Verkehr für die Karte (robertnisipeanu/idrive-apps#385): der Renderer
+  schreibt nur noch, was sich wirklich geändert hat, und schärft das Bild nach einer Bewegung in Streifen nach, wie es
+  das Budget erlaubt; Maps on cluster überspringt Bilder vom Handy, die schon ein neueres ersetzt hat, und rechnet bei
+  CarPlay und Android Auto weniger um. Das Wörterbuch für Blöcke (`map_upload`, eigener Shader) gilt nur für die Karte
+  des Originals (1088 × 480), nicht für unsere 1632 × 720; unsere Maske bleibt darum beim bisherigen Shader und ist bei
+  einer solchen Karte aus. Dazu: BMWs Abbiegebox bleibt nach einer Gurtwarnung wieder verborgen (#384), Android Auto
+  behält die automatische Puffergröße der Verbindung zum Handy (#375), „Save logs“ sammelt Werte je Sekunde und die
+  Tonleitungen von CarPlay und Android Auto (#383). `patch_tools.js` musste an drei Stellen nachziehen (`u_indexed`
+  im Block-Quad, drei Kanten-Effekte im Compositor, `set_edge` mit `dictionary()`).
   Neu im Original seit `1ab584a` (Maps on cluster 0.16.2/0.16.3): CarPlay und Android Auto bitten das Handy, die
   Karte fürs Kombi mit höchstens 30 statt 60 Bildern je Sekunde zu schicken. Sie teilt sich das WLAN mit dem Ton des
   Handys; mit der Karte im Kombi stockte die Musik (Issue robertnisipeanu/idrive-apps#378; bei uns stockte sie ebenso,
@@ -945,6 +955,9 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **Werkzeuge auf `2cafdd6` (Cluster-Renderer 0.9.1007, Maps on cluster 0.16.1006):** ob die Karte im Kombi mit
+  dem neuen Schreiben nur der Änderungen gleich scharf und flüssig bleibt, die Maske weiter sitzt und die CarPlay-Musik
+  ruhiger läuft.
 - **Werkzeuge auf `b2472d1` (Maps on cluster 0.16.1003):** ob die CarPlay-Musik mit der Karte im Kombi nicht
   mehr stockt (Handy schickt die Karte mit höchstens 30 Bildern je Sekunde; nach dem Update CarPlay einmal neu
   verbinden oder das Head Unit neu starten).
