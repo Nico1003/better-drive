@@ -2,7 +2,7 @@
   "id": "m_cluster",
   "title": "M Kombi",
   "description": "Tacho und Drehzahlmesser im Stil der M-Modelle direkt im Kombi, mit Schaltanzeige und Startanimation, standardmäßig in Sport Individual. Dazu die Waze-Karte innen, Digitaltempo mit Abstandstempomat und eine Infokarte (Musik, Fahrt, Reifendruck). Braucht das Tool Cluster-Renderer (M Kombi).",
-  "version": "1.9.6",
+  "version": "1.9.7",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -63,9 +63,19 @@
       "IndicatorSteeringColumn": "s",
       "IndicatorSteeringColumnComplete": "s"
     },
+    "de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator": {
+      "_optional": "Anruf über das Handy (seit 1.9.7): klingelt, Gespräch, gehalten als Karte in den Zusatzanzeigen, solange er läuft",
+      "aggregatedCallState": "rs"
+    },
     "de.bmw.infotainment.fasus.FASuS": {
       "_optional": "Abstandstempomat: Wunschtempo, Abstandsstufe und Fahrzeug davor (seit 1.8.6 im Protokoll, seit 1.8.7 unter dem Digitaltempo und als Marke am Tacho)",
       "displayDriverAssistenceSystemLongitudinalGuidance": "rs"
+    },
+    "de.bmw.dass.GapVehicleAhead": {
+      "_optional": "Fahrzeug davor (seit 1.9.7 nur im Protokoll): Abstand, Art und Messung des erfassten Fahrzeugs vor dem eigenen",
+      "GapVehicleDrivingAhead": "s",
+      "DataFrontVehicle": "s",
+      "DataFrontVehicleExtended": "s"
     }
   },
   "screens": [

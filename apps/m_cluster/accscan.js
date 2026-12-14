@@ -26,13 +26,17 @@
  *   tyres(text|ctx)     -> [Zeilen], Suche nach Solldruck und Zustand der Reifen (seit 1.9.0, seit 1.9.1 das Wichtigste
  *                       zuerst): Felder mit Reifen-Typ samt Schnittstelle und Instanz, die Reifen-Typen kurz, die Felder
  *                       von de.bmw.infotainment.vehicle.TPMS und anderer Reifen-Schnittstellen, zuletzt Rohtext
+ *   ahead(text|ctx)     -> [Zeilen], Fahrzeug davor (seit 1.9.7): die Werte von displayGapInformation, die Felder von
+ *                       de.bmw.dass.GapVehicleAhead mit Typ, Zugriff und Werten, und welche Felder BMWs Symbole fürs
+ *                       Fahrzeug davor tragen (LDMIconId ACC_WITH_TARGET_OBJECT, HUD, SichtAbsicht Acc)
  *   searchOnce(log, opts, done)  'search', aber nur einmal je Katalog und Fassung dieser Suche (seit 1.9.5): das
  *                       Ergebnis liegt in opts.store (Datenordner), passt es, kommen seine Zeilen ohne Lesen ins
  *                       Protokoll; done(Zeilen) für die Wiederholung (main.js); gesucht wird nur, wenn opts.ready()
  *                       (im Stand), sonst alle READY_MS wieder gefragt
  *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt
  *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche; 'tyres': die Reifen, Zeilen
- *                       "reifen-suche: ..."; 'search': einmal gelesen values() als "acc-werte: ..." und tyres()); wirft nie
+ *                       "reifen-suche: ..."; 'search': einmal gelesen searchLines(), seit 1.9.7 ahead() als "vorne-suche: ..." und
+ *                       eine Zeile zum Solldruck; bis 1.9.6 values() als "acc-werte: ..." und tyres()); wirft nie
  *
  * Node 8: kein ?., ??, Objekt-Spread.
  */
@@ -332,11 +336,166 @@ function values(text) {
     return lines;
 }
 
-/** die Zeilen von 'search': erst die Werte des Tempomaten, dann die Reifen (einmal gelesen) */
+/* ---------- Fahrzeug davor (seit 1.9.7) ----------
+ * BMW zeigt beim Abstandstempomaten ein Auto vor dem eigenen, sobald er jemanden erfasst hat. FASuS.displayGapInformation
+ * stand in jedem Log auf KEINE_ANZEIGE_DER_AI; welche Werte es sonst hat, zeigte values() nie: im QR-Log 1.9.3 war die
+ * Liste nach 40 Zeilen zu Ende ("… 264 Zeilen mehr", davor Parksensoren und Anhänger). ahead() schreibt nur, was dafür
+ * zählt, das Wichtigste zuerst:
+ *   1. die Werte von displayGapInformation,
+ *   2. de.bmw.dass.GapVehicleAhead (QR-Log 1.8.5: GapVehicleDrivingAhead, DataFrontVehicle, DataFrontVehicleExtended)
+ *      mit Typ und Zugriff je Feld, den Teilen jeder Hülle und den Werten ihrer Aufzählungen,
+ *   3. welche Felder (Schnittstelle.Feld, bis drei Hüllen tief) BMWs Symbole fürs Fahrzeug davor tragen: LDMIconId
+ *      (ACC_WITH_TARGET_OBJECT), AccSymHUD, DisplayDataServerTypes.ACC, SichtAbsichtTypes.Acc (followingState),
+ *   4. die Teile dieser Typen. */
+const AHEAD_IF = 'de.bmw.dass.GapVehicleAhead';
+const AHEAD_TYPES = /^(LDMIconId|AccSymHUD|ACC|Acc)$/;
+const AHEAD_LINES = 40, AHEAD_CARRIERS = 12, AHEAD_DEPTH = 3;
+// Felder einer Schnittstelle: [[Name, Typ, Zugriff r/s/w]]; fields als Liste mit name oder als Objekt Name -> { dataRef }
+function ifFields(node) {
+    const out = [];
+    const f = node && typeof node === 'object' ? node.fields || node.attributes : null;
+    const one = (name, x) => {
+        if (!x || typeof x !== 'object') return;
+        const t = x.dataRef || x.dataType || x.type;
+        if (typeof name === 'string' && typeof t === 'string') out.push([name, t, (x.getter ? 'r' : '') + (x.notifier ? 's' : '') + (x.setter ? 'w' : '')]);
+    };
+    if (Array.isArray(f)) f.forEach((x) => one(x && x.name, x));
+    else if (f && typeof f === 'object') Object.keys(f).forEach((k) => one(k, f[k]));
+    if (!out.length) typed(node).forEach((ft) => out.push([ft[0], ft[1], '']));
+    return out;
+}
+function ahead(text) {
+    const ctx = typeof text === 'string' ? context(text) : text;
+    if (typeof ctx === 'string') return [ctx];
+    const ifs = ctx.ifs, types = ctx.types, ids = ctx.db.instanceIDs, lines = [];
+    // aufgelöste Namen gemerkt: ein kurzer Name mit Pfad sucht sonst jedes Mal unter allen Datentypen (Träger: alle Felder)
+    const rmemo = Object.create(null);
+    const resolve = (t) => {
+        if (typeof t !== 'string') return null;
+        if (rmemo[t] === undefined) rmemo[t] = types[t] ? t : ctx.refs(JSON.stringify(t))[0] || null;
+        return rmemo[t];
+    };
+    const inst = (n) => { const v = ids && typeof ids === 'object' && !Array.isArray(ids) ? ids[n] : undefined; return v === undefined ? '' : ' (Instanz ' + JSON.stringify(v) + ')'; };
+    const tmemo = {};
+    const members = (t) => tmemo[t] || (tmemo[t] = typed(types[t].node).map((ft) => [ft[0], resolve(ft[1]), ft[1]]));
+    const parts = (t) => { const m = members(t); return m.length ? m.map((x) => x[0] + ':' + short(x[1] || x[2])) : fields(types[t], false); };
+    const enumOf = (t) => !!t && !!types[t] && !members(t).length;
+    // 1. displayGapInformation
+    const fas = ifs[DETAIL[0]];
+    let gi = null;
+    if (fas) ifFields(fas.node).forEach((f) => { const w = resolve(f[1]); if (w) members(w).forEach((m) => { if (m[0] === 'displayGapInformation' && !gi) gi = m[1] || m[2]; }); });
+    if (gi && types[gi]) wrap('displayGapInformation ' + short(gi) + ': ', fields(types[gi], false), lines);
+    else lines.push('displayGapInformation: ' + (fas ? 'Typ nicht gefunden' + (gi ? ' (' + gi + ')' : '') : 'FASuS nicht im Katalog'));
+    // 2. GapVehicleAhead
+    const gv = ifs[AHEAD_IF];
+    if (!gv) lines.push('GapVehicleAhead: nicht im Katalog');
+    else {
+        const fl = ifFields(gv.node), done = {};
+        wrap('GapVehicleAhead' + inst(AHEAD_IF) + ': ', fl.map((f) => f[0] + ':' + short(f[1]) + (f[2] ? ' ' + f[2] : '')), lines);
+        fl.forEach((f) => {
+            const w = resolve(f[1]);
+            if (!w || done[w]) return;
+            done[w] = true;
+            wrap(short(w) + ': ', parts(w), lines);
+            members(w).forEach((m) => {
+                if (!enumOf(m[1]) || done[m[1]]) return;
+                done[m[1]] = true;
+                const vals = fields(types[m[1]], false);
+                if (vals.length) wrap('  ' + m[0] + ': ', vals, lines);
+            });
+        });
+    }
+    // 3. Träger der Symbole: Schnittstelle.Feld, dessen Typ (bis AHEAD_DEPTH Hüllen tief) einen davon enthält
+    const target = {};
+    ctx.tnames.forEach((n) => { if (AHEAD_TYPES.test(short(n))) target[n] = true; });
+    const memo = {};
+    const reach = (t, d) => {
+        if (!t || !types[t]) return null;
+        if (target[t]) return t;
+        if (d >= AHEAD_DEPTH) return null;
+        if (memo[t] !== undefined) return memo[t];
+        memo[t] = null;
+        let r = null;
+        members(t).some((m) => !!(r = reach(m[1], d + 1)));
+        memo[t] = r;
+        return r;
+    };
+    const carriers = [];
+    Object.keys(ifs).sort().forEach((n) => ifFields(ifs[n].node).forEach((f) => {
+        const r = reach(resolve(f[1]), 0);
+        if (r) carriers.push('Träger ' + n + '.' + f[0] + (f[2] ? ' ' + f[2] : '') + ': ' + short(f[1]) + (short(f[1]) === short(r) ? '' : ' → ' + short(r)) + inst(n));
+    }));
+    carriers.slice(0, AHEAD_CARRIERS).forEach((l) => lines.push(l.length > LINE ? l.slice(0, LINE - 1) + '…' : l));
+    if (carriers.length > AHEAD_CARRIERS) lines.push('… ' + (carriers.length - AHEAD_CARRIERS) + ' Träger mehr');
+    if (!carriers.length) lines.push('Träger: keine (' + Object.keys(target).map(short).join(', ') + ')');
+    // 4. die Symbol-Typen selbst
+    Object.keys(target).sort().forEach((t) => wrap(short(t) + ': ', parts(t), lines));
+    if (lines.length > AHEAD_LINES) { const k = lines.length - AHEAD_LINES + 1; lines.length = AHEAD_LINES - 1; lines.push('… ' + k + ' Zeilen mehr'); }
+    return lines;
+}
+/** Solldruck (seit 1.9.6 abonniert als TPMS.statusTargetTyrePressure, Name erschlossen): welches Feld von TPMS ihn trägt */
+function targetTyre(ctx) {
+    const f = ctx.ifs[TYRE_IF];
+    if (!f) return 'Solldruck: ' + TYRE_IF + ' nicht im Katalog';
+    const hits = ifFields(f.node).filter((x) => /TargetTyrePressure/.test(short(x[1])));
+    return 'Solldruck: ' + (hits.length ? hits.map((x) => 'TPMS.' + x[0] + ' ' + short(x[1]) + (x[2] ? ' ' + x[2] : '')).join(', ') : 'kein Feld von TPMS mit TargetTyrePressure');
+}
+
+/* ---------- Telefon (seit 1.9.7) ----------
+ * Den Zustand eines Anrufs liest die App aus ConnectivityAggregator.aggregatedCallState (info.js). Wie er kodiert ist und
+ * wo Name und Nummer des Anrufers stehen, ist noch offen: das QR-Log zeigt die Felder von ConnectivityAggregator mit
+ * ihren Typen, deren Teile und Werte (Aufzählungen), dazu andere Schnittstellen der Telefonie mit Feldern, die nach
+ * Anruf, Name oder Nummer klingen. */
+const PHONE_IF = 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator';
+const PHONE_NS = /\.(telephony|telephone|phone|calls?)(\.|$)/i;
+const PHONE_FIELD = /call|caller|contact|name|number|phone|duration|line|party/i;
+const PHONE_LINES = 30, PHONE_IFS = 8;
+function phone(text) {
+    const ctx = typeof text === 'string' ? context(text) : text;
+    if (typeof ctx === 'string') return [ctx];
+    const ifs = ctx.ifs, types = ctx.types, ids = ctx.db.instanceIDs, lines = [];
+    const resolve = (t) => (typeof t !== 'string' ? null : types[t] ? t : ctx.refs(JSON.stringify(t))[0] || null);
+    const inst = (n) => { const v = ids && typeof ids === 'object' && !Array.isArray(ids) ? ids[n] : undefined; return v === undefined ? '' : ' (Instanz ' + JSON.stringify(v) + ')'; };
+    const members = (t) => typed(types[t].node).map((ft) => [ft[0], resolve(ft[1]), ft[1]]);
+    const parts = (t) => { const m = members(t); return m.length ? m.map((x) => x[0] + ':' + short(x[1] || x[2])) : fields(types[t], false); };
+    const done = {};
+    // ein Typ mit seinen Teilen und, bei Aufzählungen, deren Werten (eine Hülle tief)
+    const typeLines = (t, pre) => {
+        if (!t || done[t]) return;
+        done[t] = true;
+        wrap(pre + short(t) + ': ', parts(t), lines);
+        members(t).forEach((m) => {
+            if (!m[1] || done[m[1]] || !types[m[1]]) return;
+            done[m[1]] = true;
+            if (!members(m[1]).length) { const vals = fields(types[m[1]], false); if (vals.length) wrap(pre + '  ' + m[0] + ': ', vals, lines); }
+            else wrap(pre + '  ' + m[0] + ' ' + short(m[1]) + ': ', parts(m[1]), lines);
+        });
+    };
+    const ca = ifs[PHONE_IF];
+    if (!ca) lines.push('ConnectivityAggregator: nicht im Katalog');
+    else {
+        const fl = ifFields(ca.node);
+        wrap('ConnectivityAggregator' + inst(PHONE_IF) + ': ', fl.map((f) => f[0] + ':' + short(f[1]) + (f[2] ? ' ' + f[2] : '')), lines);
+        fl.filter((f) => f[0] === 'aggregatedCallState').concat(fl.filter((f) => f[0] !== 'aggregatedCallState' && PHONE_FIELD.test(f[0]))).forEach((f) => typeLines(resolve(f[1]), ''));
+    }
+    // andere Schnittstellen der Telefonie: nur Felder, die nach Anruf, Name oder Nummer klingen
+    const more = Object.keys(ifs).filter((n) => n !== PHONE_IF && PHONE_NS.test(n)).sort();
+    more.slice(0, PHONE_IFS).forEach((n) => {
+        const fl = ifFields(ifs[n].node).filter((f) => PHONE_FIELD.test(f[0]));
+        if (fl.length) wrap(n + inst(n) + ': ', fl.map((f) => f[0] + ':' + short(f[1]) + (f[2] ? ' ' + f[2] : '')), lines);
+    });
+    if (more.length > PHONE_IFS) lines.push('… ' + (more.length - PHONE_IFS) + ' Schnittstellen der Telefonie mehr');
+    if (!more.length) lines.push('andere Schnittstellen der Telefonie: keine');
+    if (lines.length > PHONE_LINES) { const k = lines.length - PHONE_LINES + 1; lines.length = PHONE_LINES - 1; lines.push('… ' + k + ' Zeilen mehr'); }
+    return lines;
+}
+
+/** die Zeilen von 'search' (einmal gelesen): seit 1.9.7 Fahrzeug davor, das Feld des Solldrucks und das Telefon (bis
+ * 1.9.6 die Werte des Tempomaten und die Reifensuche, beides beantwortet) */
 function searchLines(text) {
     const ctx = context(text);
     if (typeof ctx === 'string') return ['reifen-suche: ' + ctx];
-    return values(ctx).map((l) => 'acc-werte: ' + l).concat(tyres(ctx).map((l) => 'reifen-suche: ' + l));
+    return ahead(ctx).map((l) => 'vorne-suche: ' + l).concat(['reifen-suche: ' + targetTyre(ctx)], phone(ctx).map((l) => 'telefon-suche: ' + l));
 }
 
 /* ---------- einmal suchen, dann merken (seit 1.9.5) ----------
@@ -390,4 +549,4 @@ function run(log, opts) {
     } catch (e) { log.warn(tag + (e && e.stack || e)); }
 }
 
-module.exports = { scan, detail, values, tyres, run, searchOnce, searchLines, hit, CATALOG, DETAIL, TYRE_IF, TYRE, PRINT, READY_MS, SEARCH_MS: 30 * 60 * 1000 };
+module.exports = { scan, detail, values, tyres, ahead, phone, PHONE_IF, ifFields, run, searchOnce, searchLines, hit, CATALOG, DETAIL, TYRE_IF, TYRE, PRINT, READY_MS, SEARCH_MS: 30 * 60 * 1000 };

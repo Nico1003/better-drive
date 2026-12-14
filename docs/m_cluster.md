@@ -220,6 +220,11 @@ Die Skala richtet sich nach dem Motor:
     (einmal je Start der App, nur wenn die Startanimation an ist). Bis 1.9.4 rechnete sie sie erst beim Start der
     Animation, nachdem deren Uhr schon lief: am PC 34 ms, im Auto grob 0,7 s, um die Zeigerausschlag und Logo beim
     ersten Mal zu spät begannen (gut die Hälfte fehlte). Jetzt läuft die Uhr erst, wenn die Bilder da sind.
+  - **Seit 1.9.7 in Zeitscheiben** wie die Bilder der Instrumente seit 1.9.6: `Intro.logoFramesG` gibt alle 8 Zeilen
+    eines Bilds ab (am PC 235 Stücke, das längste 0,14 ms), `cluster.js` (`_logoSoon`) rechnet höchstens `sliceMs`
+    am Stück und lässt dazwischen alles andere dran; vorher am Stück im Auto grob 0,5 s. Kommt die Animation, bevor
+    alles gerechnet ist, rechnet `_logoNow` den Rest sofort fertig (was schon da ist, bleibt). Pixel für Pixel gleich
+    wie am Stück; Protokoll „kombi: Startanimation vorab gerechnet (27 Bilder, … ms in … Scheiben, längste … ms)“.
 - eine eigene **Seitenfläche** innen in jedem Instrument (seit 1.4.4, `art.js`, Form `geometry.panel`): dunkelgrau,
   nach unten etwas heller, zum Ring hin weich ins Schwarz auslaufend, an der schrägen Kante zur Mitte eine hellere
   Fase wie bei BMW. Sie liegt genau über BMWs eigener Fläche (deren Kante aus den Fotos vermessen, `meas.js
@@ -235,7 +240,8 @@ Die Skala richtet sich nach dem Motor:
   Feinjustage und lässt sich ausschalten. Seit 1.8.7 auf Wunsch auch in BMWs Anzeige (Einstellung „Emblem oben in der
   Mitte: Auch in BMWs Anzeige mit Karte“, Kachel „M-EMBLEM OBEN: Auch mit Karte“): solange dort die Waze-Karte liegt
   (Einstellung „Waze-Karte im Kombi: Überall“, Bild vom Handy), an derselben Stelle; beim Wechsel zwischen den Ansichten
-  bleibt es stehen (`cluster._emblemSync`, weg erst nach 80 ms, die M-Anzeige bricht das ab). Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
+  bleibt es stehen (`cluster._emblemSync`, weg erst nach 80 ms, die M-Anzeige bricht das ab). Die Karte beginnt dort seit
+  1.9.7 unter dem sichtbaren Emblem (siehe „Karte in BMWs Anzeige“). Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
   durchsichtiger Hintergrund, höchstens 232 × 120 px); eine Vorlage (kursives „N“ in Rot/Bernstein) erzeugt
   `node kit/tools/m_cluster_emblem.js`
 - auf dem Bildschirm des Head Units Status und Einstellungen (siehe
@@ -533,7 +539,18 @@ oben und unten weiter 44 px, die drei Säume multipliziert): im Auto deckte sie 
 der Zeiger von Tempo und Drehzahl ab. BMWs Zeiger sind etwa 110–120 px lang; bis 1.8.6 war die Karte 100–125 px innen
 am Ring schon deckend, jetzt erst 160–190 px innen (auf halber Höhe ab x 280 bzw. 1640 statt 204 bzw. 1716). Am
 inneren Ende der Zeiger liegt sie zu 30–55 % darüber, die Zeiger scheinen durch. Feste Bildschirmkoordinaten (`art.bmwMask`, `bmwAt`, `BMW`), unabhängig von der
-Feinjustage. In der M-Anzeige bleibt das Kartenfenster wie bisher. Beim Wechsel der Ansicht bekommt die Maske der
+Feinjustage. **Seit 1.9.7 oben in der Mitte gerade** (im Auto auf einem Foto in Comfort markiert: oben in der Mitte sah
+die Karte abgeschnitten aus; dann auf einem Bild aus dem Simulator als gerader roter Strich gewünscht, etwa y 116 von
+x 724 bis 1186): bis 1.9.6 war die obere Linie eine flache Kuppel über die ganze Breite (`BMW.top + BMW.topRise ·
+(Abstand zur Mitte / 560)²`), in der Mitte am höchsten. Jetzt läuft sie zwischen den oberen Enden von BMWs Ringen
+waagrecht, auf der Höhe, die sie bis dahin 240 px neben der Mitte hatte: Beginn y 91, halb deckend y 113, ganz deckend
+y 129 (über 44 px eingeblendet wie bisher). Bis 200 px von der Mitte zählt dafür der Abstand fest als 240 (`BMW.flatIn`),
+bis 280 px geht er ohne Knick in den echten über (`BMW.flatOut`, `art.flatAx`); ab 280 px, bei BMWs obersten Ziffern
+(„330“, „6“) und weiter außen, ist alles wie bisher. Ganz außen am Strich senkt der seitliche Saum an BMWs Ringen die
+Linie um höchstens 2 px. Unter dem sichtbaren Emblem ist so gut wie keine Karte (unter 5 %, Standard-Einpassung). Ein Bogen nach oben (Karte
+in der Mitte höher, das Emblem in BMWs Anzeige dafür höher und gleitend, dazu oben ein Bogen im Kartenfenster der
+M-Anzeige), kurz in 1.9.7 gebaut, war im Auto nicht gewünscht und ist wieder weg; die M-Anzeige bleibt, wie sie war.
+In der M-Anzeige gilt das Kartenfenster. Beim Wechsel der Ansicht bekommt die Maske der
 Karte neue Pixel (dasselbe Asset, kein neues Hosten). 1.8.3/1.8.4 reichte die Karte bis an BMWs Ring selbst, links und
 rechts schnitt das Kartenrechteck (ab x 144) sie aber gerade ab, und unten endete sie bei y 566; bis 1.8.2 lag sie
 auch in BMWs Anzeige im kleineren Kartenfenster der M-Anzeige.
@@ -696,7 +713,18 @@ hat):
     gerundet). Das Drehmoment an der Kurbelwelle kommt von `FES.statusActualValueTorque2` (×0,5, −1023,5 Nm; beim
     Schieben 0), die Leistung rechnet die App: kW = Nm × U/min / 9549,3. Nie automatisch, nur fest gewählt oder mit
     der BC-Taste; so gibt es Nm und kW auch in der M-Anzeige, in der BMWs eigene (Comfort) verschwinden;
+  - **Anruf** (seit 1.9.7, im Auto gewünscht wie BMWs eigene Anrufkarte): klingelt das Handy, wählt es oder läuft ein
+    Gespräch, steht die Anrufkarte vor jeder anderen, auch vor der mit der BC-Taste gewählten und unabhängig von der
+    Einstellung (außer „keine Karte“), für das ganze Gespräch. Oben ein runder Knopf (80 px) mit Hörer, eine eigene
+    Effektebene (`FS_CALL`): grün; klingelt oder wählt es, läuft ein grüner Ring vom Knopf nach außen und verblasst
+    (eine Animation von `u_ring` im Renderer, in Schleife, 1,4 s; sie endet mit dem Klingeln); gehalten orange; nach
+    dem Auflegen 3 s rot mit liegendem Hörer. Darunter fett Name oder Nummer des Anrufers, falls das Auto sie meldet
+    (sonst der Zustand), dann der Zustand („Eingehender Anruf“, „Ausgehender Anruf“, „Telefonat“, „Gehalten“, „Anruf
+    beendet“) und mittig die Dauer des Gesprächs („1:23“, ab dem Annehmen, über „gehalten“ hinweg). Ein Anruf, der
+    nicht angenommen wird, verschwindet gleich. Das Signal: `ConnectivityAggregator.aggregatedCallState` (siehe
+    [Signale](#signale));
   - **Automatisch** (Standard): Musik, solange etwas läuft; sonst Motor, solange das Öl kalt ist; sonst die Fahrt.
+    Ein Anruf geht immer vor.
 
 **BC-Taste** (seit 1.7.2, Einstellung „BC-Taste am Blinkerhebel blättert die Infokarte“, Standard an): ein kurzer
 Druck auf die Taste vorn am linken Hebel blättert die Infokarte weiter, im Kreis Musik → Fahrt → Motor → Leistung → Reifendruck
@@ -822,7 +850,17 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Re
 `TPMS.statusTargetTyrePressure` (beide alle 10 s), Musik
 `HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`, seit 1.7.2 `coverArt`) und CarPlay `MediaPlayer`
 (`CarPlayMedia`: `currentItemMetadata`, `playerState`, seit 1.7.2 `currentItemTime`), seit 1.7.2 die BC-Taste
-`Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
+`Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40), seit 1.9.7
+das Telefon `de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator.aggregatedCallState` (Instanz 1, wie
+Cockpit+; von dort nur Name und Feld übernommen). Wie es kodiert ist, ist im Auto noch ungeprüft: die App nimmt
+eine Zahl (0 kein Anruf, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten, wie Cockpit+), einen Namen (etwa „INCOMING“,
+„CALL_STATE_DISCONNECTED“, „HELD“) oder eine Hülle mit einem davon (`info.callOf`); Name und Nummer des Anrufers
+nimmt sie aus Teilen der Hülle, die so heißen (falls es sie gibt). Jeder Wechsel steht im Protokoll („telefon:
+klingelt“, „telefon: Gespräch (Anna Schmidt)“, „telefon: kein Anruf, Gespräch 71 s“), die erste Meldung ganz
+(„zusatz: erstes ConnectivityAggregator.aggregatedCallState …“). Klingelt oder wählt es länger als 2 min ohne neue
+Meldung, gilt der Anruf als vorbei. Die Suche im Katalog schreibt die Felder von `ConnectivityAggregator` mit ihren
+Typen und Werten und andere Schnittstellen der Telefonie ins Protokoll („telefon-suche: …“, höchstens 30 Zeilen,
+`accscan.phone`): daran sieht man im nächsten QR-Log, wie der Zustand kodiert ist und wo Name und Nummer stehen. Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
 **Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige seit 1.8.7):** Für eine Anzeige wie bei BMW (im
@@ -845,6 +883,31 @@ Seit 1.8.6 abonniert die App FASuS immer (`apps/m_cluster/acc.js`, in app.json o
 des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Start), nach 30 s auch, ob die
 Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
 ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen).
+
+**Fahrzeug davor (seit 1.9.7, nur im Protokoll):** `displayGapInformation` stand in jedem Log auf
+`KEINE_ANZEIGE_DER_AI`, auch hinter anderen Autos; welcher Wert ein Fahrzeug davor meldet, ist offen. Die Liste
+„acc-werte“ von 1.9.0 hätte die möglichen Werte genannt, war aber nach 40 Zeilen zu Ende (QR-Log 1.9.3: „… 264 Zeilen
+mehr“, davor die Typen der Parksensoren und des Anhängers). Darum zwei Dinge:
+
+- `apps/m_cluster/ahead.js` abonniert `de.bmw.dass.GapVehicleAhead` (in app.json optional) mit den drei Feldern aus
+  dem Katalog im Auto (QR-Log 1.8.5): `GapVehicleDrivingAhead` (`statusMeasurement…`, `gap…`, `vehicleType…`,
+  `qualifierFunction…`, `lampStatusVehicleDrivingAhead`), `DataFrontVehicle` (`frontVehicleGapX/Y`,
+  `frontVehicleSpeedX/Y`, `frontVehicleObjectID`, `qualifierEventDataFunctionFrontVehicle` `EVENT_DATA_AVAILABLE` /
+  `…_REDUCED` / `…_NOT_AVAILABLE`, `qualifierExtendedFunctionFrontVehicle`) und `DataFrontVehicleExtended`
+  (`…ObjectType` `CAR_WITH_OR_WITHOUT_TRAILER`, `TRUCK_BUS_VAN`, `CYCLIST` …, `…StatusMove`, `…Width`). Ins
+  Protokoll „vorne: …“ kommen mit kurzen Namen (`mess`, `gap`, `typ`, `q`, `x`, `vx`, `id` …) der erste Wert jedes
+  Felds, jede Änderung der Zustände (nicht der Objekt-ID) und bei eingeschaltetem Tempomaten höchstens alle 5 s die
+  Zahlen; dahinter der Stand des Tempomaten mit `displayGapInformation` („| ACC an, ai KEINE_ANZEIGE_DER_AI“).
+  Höchstens 80 Zeilen je Start, nach 30 s einmal, ob die Schnittstelle da ist und wie viele Werte kamen. Die Anzeige
+  ändert sich dadurch nicht.
+- Die Suche im Katalog (`accscan.ahead`, Zeilen „vorne-suche: …“, höchstens 40) ersetzt seit 1.9.7 „acc-werte“ und
+  nennt nur, was dafür zählt, das Wichtigste zuerst: die Werte von `displayGapInformation`; die Felder von
+  GapVehicleAhead mit Typ und Zugriff (r Abfrage, s Benachrichtigung, w Setzen), die Teile ihrer Hüllen und die Werte
+  ihrer Aufzählungen; welche Felder (`Schnittstelle.Feld`, bis drei Hüllen tief) BMWs Symbole fürs Fahrzeug davor
+  tragen (`LDMIconId` mit `ACC_WITH_TARGET_OBJECT`, `AccSymHUD`, `DisplayDataServerTypes.ACC`,
+  `SichtAbsichtTypes.Acc` mit `followingState`), höchstens zwölf; zuletzt die Teile dieser Typen. Die Reifensuche
+  ist beantwortet (1.9.6) und schrumpft auf eine Zeile: welches Feld von TPMS den Solldruck trägt. Weil `accscan.js`
+  neu ist, sucht die App im Auto einmal neu (im Stand, danach aus dem Datenordner).
 
 **Solldruck der Reifen (Suche seit 1.9.0):** BMW zeigt im Fahrzeugstatus je Rad Ist- und Solldruck; die App kennt bisher
 nur `TPMS.statusTyrePressure` mit den vier Istwerten (im Auto 2,1/2,1/2,2/2,2 bar, mehr Teile hat der Wert nicht).
@@ -965,6 +1028,18 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.7, Fahrzeug davor und Startanimation nebenbei:** ob `de.bmw.dass.GapVehicleAhead` Werte schickt („vorne:
+  nach 30 s … GapVehicleAhead da, Werte gap …, front …, ext …“) und wie sie sich bei einem Fahrzeug davor ändern
+  (am besten mit ACC hinter einem anderen Auto, dann ohne); was „vorne-suche“ zu `displayGapInformation` und den
+  Trägern von `ACC_WITH_TARGET_OBJECT` sagt. Erst damit kann die Anzeige das Fahrzeug davor zeigen. Wie lange die
+  Bilder der Startanimation im Auto brauchen („Startanimation vorab gerechnet (… Scheiben, längste … ms)“) und ob die
+  Animation beim ersten Mal ganz läuft.
+- **1.9.7, Karte oben und Anruf:** ob die Karte oben in BMWs Anzeige jetzt sauber aussieht (Comfort, „überall“: oben in
+  der Mitte eine gerade Kante, halb deckend bei y 113, ganz ab y 129). Ob das Auto einen
+  Anruf über `ConnectivityAggregator.aggregatedCallState` meldet und wie („zusatz: erstes … aggregatedCallState …“,
+  dann „telefon: klingelt“ / „Gespräch“ / „kein Anruf“): am besten angerufen werden, annehmen, kurz halten, auflegen;
+  was „telefon-suche“ zu den Werten des Zustands und zu Name und Nummer sagt. Ob BMWs eigene Anrufkarte im Kombi
+  daneben auftaucht. Der Ring beim Klingeln ist die erste Animation der App in Schleife (`loop` im Renderer).
 - **1.9.6, Solldruck und nebenbei gerechnet:** ob das Auto `statusTargetTyrePressure` unter diesem Namen hat (sonst
   im Log „this unit has no … statusTargetTyrePressure“, alles wie bisher) und welche Skala die App nimmt (Zeile
   „zusatz: Solldruck …“: sie muss zum Reifendruckschild in der Tür passen); wie lange das Rechnen nach dem Update im
@@ -1157,19 +1232,20 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Takt der Zeiger, Cut-outs, Waze-Karte (`host`), Zwischenspeicher der Texturen (`FieldCache`), Status |
 | `native/patch_tools.js`, `pins.json`, `build.sh`, `assemble.js` | eigene Werkzeuge: Patch gegen das Original, Stand, Bau (docker), Ablage in `tools/` und `mgu-repo.json`; Workflow `.github/workflows/tools.yml` |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
-| `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
+| `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex), seit 1.9.7 auch als Generator (`logoFramesG`) für Zeitscheiben |
 | `apps/m_cluster/shift.js` | Schaltanzeige (seit 1.8.0): Felder je Drehzahl, Blinken, Lage unter dem Emblem, Farben (gleich für Vorschau und Shader `shader.shiftFragment`) |
 | `apps/m_cluster/warm.js` | Warmlauf (seit 1.9.0): Drehzahlgrenze zur Öltemperatur (`limit`, `coldest`), mit Hysterese (`Warm`) |
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder |
+| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder; seit 1.9.7 statt „acc-werte“ gezielt das Fahrzeug davor („vorne-suche“, `ahead`) und eine Zeile zum Feld des Solldrucks, dazu die Felder des Telefons („telefon-suche“, `phone`) |
+| `apps/m_cluster/ahead.js` | Fahrzeug davor (seit 1.9.7): Abo von `de.bmw.dass.GapVehicleAhead`, kurz ins Protokoll „vorne“ (erste Werte, Zustände bei Änderung, Zahlen mit Tempomat alle 5 s), nur zum Lernen |
 | `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.4 = halber Wert, Wunschtempo `speedOf` seit 1.9.4 mit vertauschten Hälften) |
-| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
+| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel), seit 1.9.7 der Anruf (`callOf`, `callFeed`, `callNow`: Zustand, Name, Nummer, Dauer); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |
 | `kit/tools/m_cluster_covers.py` | erzeugt die Testbilder in `kit/tools/m_cluster_covers/` (eigene, abstrakt; für Tests und Simulator) |
-| `apps/m_cluster/widgets.js` | Zusatzanzeigen: Schriften fürs Kombi packen (`pack`), Lage (`layout`: Tempo an BMWs Stelle, Karte gegenüber, außerhalb der Zonen und der Streifen von Waze; `plateFor`, `shape`), Inhalt der Infokarte (`card`), Text- und Effektebenen (`Widgets`) |
+| `apps/m_cluster/widgets.js` | Zusatzanzeigen: Schriften fürs Kombi packen (`pack`), Lage (`layout`: Tempo an BMWs Stelle, Karte gegenüber, außerhalb der Zonen und der Streifen von Waze; `plateFor`, `shape`), Inhalt der Infokarte (`card`, seit 1.9.7 auch der Anruf mit Knopf `FS_CALL`), Text- und Effektebenen (`Widgets`) |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |
 | `kit/tools/m_cluster_car.js`, `m_cluster_car.html` | Auto-Simulator: die echte App gegen eine Nachbildung des Cluster-Renderers, BMWs Anzeige und Waze nachgestellt, alle Signale von Hand oder als Testfahrt (`node kit/tools/m_cluster_car.js`, dann http://localhost:8794) |
 | `kit/tools/m_cluster_sim.js` | Test-Simulator am PC: Regler für Tempo, Drehzahl, Größe und Lage, abspielbare Testfahrt (`node kit/tools/m_cluster_sim.js`, dann http://localhost:8792) |

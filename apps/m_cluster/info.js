@@ -32,6 +32,12 @@
  *                                        loslassen nach höchstens BC_TAP_MS zählt als Druck (länger: BMW setzt den
  *                                        Bordcomputer zurück, das zählt nicht); nicht, solange die Taste des
  *                                        Fernlichtassistenten gedrückt ist (statusPushButtonMainBeamAssistant)
+ *   ConnectivityAggregator.aggregatedCallState (seit 1.9.7)   Anruf über das Handy: 0 keiner, 1 klingelt, 2 Gespräch,
+ *                                        3 wählt, 4 gehalten (so nimmt es auch Cockpit+; im Auto ungeprüft, ebenso ob
+ *                                        als Zahl, als Name wie "INCOMING" oder in einer Hülle). Name und Nummer des
+ *                                        Anrufers kennt die App nur, falls die Hülle sie trägt (callOf sucht danach);
+ *                                        die Dauer zählt sie selbst ab dem Gespräch. Klingelt oder wählt es länger als
+ *                                        CALL_STALE_MS, gilt der Anruf als vorbei (eine verlorene Meldung)
  * Spielt Musik? CarPlay meldet es; sonst: die Spielzeit läuft weiter (in den letzten PLAY_MS).
  * Eilige Änderungen (ein Druck auf die BC-Taste, ein neues Cover) meldet onUrgent(), damit die Karte nicht erst auf
  * ihren Takt wartet.
@@ -45,6 +51,7 @@ const IF = {
     hmi: 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState',
     cp: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
     light: 'de.bmw.body.Light',
+    tel: 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator',
 };
 const { Cover } = require('./cover');
 
@@ -55,6 +62,8 @@ const BC_BIT = 0x40;           // BC-Taste in operationColumnStalks
 const BC_TAP_MS = 1200;        // länger gehalten: kein Druck (BMW setzt dann den Bordcomputer zurück)
 const BC_GAP_MS = 350;         // zwei Drücke so kurz hintereinander: einer (beide Felder melden denselben)
 const COVER_ASK_MS = 700;      // neuer Titel ohne neues Cover: so spät das Cover einmal abfragen
+const CALL_STALE_MS = 120000;  // so lange höchstens "klingelt" oder "wählt" (danach: kein Anruf mehr)
+const CALL_END_MS = 3000;      // so lange steht ein beendetes Gespräch noch da (mit seiner Dauer)
 
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 /** Zahl, auch als Text ("14": so kommt die Spielzeit von BMW im Auto) */
@@ -203,6 +212,59 @@ function brief(v) {
     out = String(out);
     return out.length > BRIEF ? out.slice(0, BRIEF) + '…' : out;
 }
+/* ---------- Telefon (seit 1.9.7) ---------- */
+// Zustand als Zahl (Reihenfolge) oder als Name: erst die Wörter für "vorbei" (DISCONNECTED enthält CONNECTED,
+// INACTIVE enthält ACTIVE), dann gehalten, klingelt, wählt, Gespräch
+const CALL_NUM = ['idle', 'ringing', 'active', 'dialing', 'held'];
+const CALL_NAME = [
+    ['idle', /DISCONNECT|NO_?CALL|IDLE|NONE|INACTIVE|ENDED|TERMINAT|RELEASED/],
+    ['held', /HELD|HOLD/],
+    ['ringing', /INCOMING|RING|ALERT|WAITING/],
+    ['dialing', /DIAL|OUTGOING|CALLING|CONNECTING|ESTABLISH/],
+    ['active', /ACTIVE|CONNECTED|TALK|ONGOING|IN_?CALL/],
+];
+const CALL_KEYS = ['aggregatedCallState', 'callState', 'state', 'status', 'value'];
+function callStateOf(v, d) {
+    if (typeof v === 'number') return isFinite(v) && v >= 0 && v < CALL_NUM.length && v === Math.round(v) ? CALL_NUM[v] : null;
+    if (typeof v === 'string') {
+        const s = v.trim().toUpperCase();
+        if (/^\d$/.test(s)) return callStateOf(Number(s), d);
+        const hit = CALL_NAME.filter((w) => w[1].test(s))[0];
+        return hit ? hit[0] : null;
+    }
+    if (!v || typeof v !== 'object' || (d || 0) >= 3) return null;
+    for (let i = 0; i < CALL_KEYS.length; i++) {
+        if (v[CALL_KEYS[i]] === undefined) continue;
+        const r = callStateOf(v[CALL_KEYS[i]], (d || 0) + 1);
+        if (r) return r;
+    }
+    return null;
+}
+/** Name und Nummer des Anrufers, falls die Meldung sie trägt (Teile, deren Name danach klingt; bis 3 Hüllen tief) */
+function callerOf(v) {
+    const out = { name: '', number: '' };
+    const walk = (x, d) => {
+        if (!x || typeof x !== 'object' || d > 3) return;
+        Object.keys(x).forEach((k) => {
+            const y = x[k];
+            if (typeof y === 'string' && y.trim()) {
+                if (!out.number && /number|msisdn|phoneno|telno/i.test(k)) out.number = clean(y, 40);
+                else if (!out.name && /name|caller|contact|display|partner/i.test(k) && !/state|status|type|id$/i.test(k)) out.name = clean(y, 60);
+            } else if (y && typeof y === 'object') walk(y, d + 1);
+        });
+    };
+    walk(v, 0);
+    return out;
+}
+/** Anruf aus einer Meldung: { state: 'idle'|'ringing'|'dialing'|'active'|'held', name, number } oder null (unbekannt) */
+function callOf(v) {
+    const state = callStateOf(v, 0);
+    if (!state) return null;
+    const c = callerOf(v);
+    return { state, name: c.name, number: c.number };
+}
+const CALL_TEXT = { idle: 'kein Anruf', ringing: 'klingelt', dialing: 'wählt', active: 'Gespräch', held: 'gehalten' };
+
 /** true spielt, false Pause/Stopp, null unbekannt */
 function cpPlayingOf(v) {
     const x = v && typeof v === 'object' ? (v.playerState !== undefined ? v.playerState : v.state) : v;
@@ -223,6 +285,8 @@ class Info {
         this.rev = 0;      // zählt jede Änderung (die Anzeigen schreiben nur bei neuer Nummer)
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
         this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null; this.seen = {};
+        // Anruf (seit 1.9.7): Zustand seit at; start: Beginn des Gesprächs (0: keins), end/talked: zuletzt beendetes
+        this.call = { state: 'idle', name: '', number: '', at: 0, start: 0, end: 0, talked: 0 };
         this.onUrgent = null;
         this.cover = new Cover({ log: this.log, onChange: () => { this.rev++; this._urgent(); } });
     }
@@ -254,7 +318,8 @@ class Info {
             currentItemTime: (v) => { if (this.m.cpTitle && this.m.cpTitle === this.m.title && (this.m.src === 'cp' || this.clock() - this.m.hmiAt > 3000)) this._progress(progressOf(v)); },
         });
         w(IF.light, '1', { IndicatorSteeringColumn: (v) => this._stalk('isc', bcOf(v)), IndicatorSteeringColumnComplete: (v) => this._stalk('iscc', bcOf(v)) });
-        this.log.info('zusatz: Signale für Musik, Cover, Fahrt, Außentemperatur, Reifendruck und BC-Taste abonniert');
+        w(IF.tel, '1', { aggregatedCallState: (v) => this.callFeed(v) });
+        this.log.info('zusatz: Signale für Musik, Cover, Fahrt, Außentemperatur, Reifendruck, BC-Taste und Telefon abonniert');
     }
 
     _wrap(h, tag) {
@@ -306,6 +371,48 @@ class Info {
         }, COVER_ASK_MS);
         if (this.askT.unref) this.askT.unref();
     }
+    /** Meldung zum Anruf (ConnectivityAggregator.aggregatedCallState): neuer Zustand ins Protokoll, Karte gleich nachziehen */
+    callFeed(v) {
+        const c = callOf(v), k = this.call;
+        if (!c) { this.log.info('zusatz: Anruf nicht lesbar: ' + brief(v)); return; }
+        const now = this.clock(), was = this._callShown(now) ? k.state : 'idle';
+        const who = c.name || c.number ? ' (' + [c.name, c.number].filter((s) => s).join(', ') + ')' : '';
+        if (c.state === k.state && !(c.state !== 'idle' && was === 'idle')) {
+            // gleicher Zustand: nur Name oder Nummer können neu sein
+            if (c.state !== 'idle' && ((c.name && c.name !== k.name) || (c.number && c.number !== k.number))) {
+                if (c.name) k.name = c.name;
+                if (c.number) k.number = c.number;
+                this.rev++; this._urgent();
+            }
+            return;
+        }
+        if (c.state === 'idle') {
+            k.talked = k.start ? now - k.start : 0; k.end = now; k.start = 0;
+        } else {
+            // ein neuer Anruf (vorher keiner, oder er hing): Name und Nummer neu, die Dauer von vorn
+            if (was === 'idle') { k.name = c.name; k.number = c.number; k.start = 0; k.end = 0; k.talked = 0; }
+            else { if (c.name) k.name = c.name; if (c.number) k.number = c.number; }
+            if ((c.state === 'active' || c.state === 'held') && !k.start) k.start = now;
+        }
+        k.state = c.state; k.at = now;
+        this.log.info('telefon: ' + CALL_TEXT[c.state] + who + (c.state === 'idle' && k.talked ? ', Gespräch ' + Math.round(k.talked / 1000) + ' s' : ''));
+        this.rev++; this._urgent();
+    }
+    /** läuft ein Anruf (nicht "kein Anruf", nicht hängengeblieben)? */
+    _callShown(now) {
+        const k = this.call;
+        if (k.state === 'idle') return false;
+        return !((k.state === 'ringing' || k.state === 'dialing') && now - k.at > CALL_STALE_MS);
+    }
+    /** Anruf für die Anzeigen: { state (auch 'ended', CALL_END_MS lang nach einem Gespräch), name, number, ms (Dauer
+     * des Gesprächs, sonst null) } oder null */
+    callNow(now) {
+        now = now || this.clock();
+        const k = this.call;
+        if (this._callShown(now)) return { state: k.state, name: k.name, number: k.number, ms: k.start ? now - k.start : null };
+        if (k.state === 'idle' && k.end && k.talked && now - k.end < CALL_END_MS) return { state: 'ended', name: k.name, number: k.number, ms: k.talked };
+        return null;
+    }
     /** Blinkerhebel (je Feld ein Kanal): BC-Taste losgelassen nach höchstens BC_TAP_MS = ein Druck */
     _stalk(ch, down) {
         const now = this.clock(), s = this.stalk[ch];
@@ -349,9 +456,10 @@ class Info {
             range: this.v.range, consumption: this.v.consumption, avgSpeed: this.v.avgSpeed, outside: this.v.outside, tyres: this.v.tyres, tyreTarget: target,
             media: { title: this.m.title, artist: this.m.artist, src: this.m.src, playing: this.playing(now), elapsed: e, total: this.m.total, changed: this.m.changed, cover: this.m.title ? this.cover.current : null },
             bc: this.bc,
+            call: this.callNow(now),
             rev: this.rev,
         };
     }
 }
 
-module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, targetRawOf, targetOf, TARGET_SCALES, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };
+module.exports = { Info, IF, callOf, callStateOf, callerOf, CALL_STALE_MS, CALL_END_MS, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, targetRawOf, targetOf, TARGET_SCALES, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };

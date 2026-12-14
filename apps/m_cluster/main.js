@@ -53,10 +53,11 @@ const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
 const { Acc } = require('./acc');
+const { Ahead } = require('./ahead');
 const AccScan = require('./accscan');
 const Warm = require('./warm');
 
-const VERSION = '1.9.6';
+const VERSION = '1.9.7';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -216,6 +217,8 @@ function makeCore(host) {
     // Abstandstempomat (acc.js; Abo seit 1.8.6, Anzeige seit 1.8.7): immer, auch ohne Zusatzanzeigen (Marke am Tacho)
     const acc = new Acc({ log, signals: host.signals });
     acc.start();
+    // Fahrzeug davor (ahead.js, seit 1.9.7): GapVehicleAhead nur ins Protokoll, um zu lernen, welcher Wert es zeigt
+    new Ahead({ log, signals: host.signals, acc }).start();
     if (opts().widgets !== 'off') info.start();
     /** Werte der Zusatzanzeigen (cluster.js holt sie im eigenen Takt) */
     function extra() {
@@ -345,7 +348,9 @@ function makeCore(host) {
     // Katalog des Head Units (seit 1.8.4, nur Protokoll). Seit 1.9.0 kurz die Werte des Tempomaten (accscan.values, etwa
     // displayGapInformation) und die Suche nach dem Solldruck der Reifen (accscan.tyres), ab 20 s nach dem Start. Seit
     // 1.9.5 nur einmal je Katalog und im Stand (das Lesen hielt die App im Auto einige Sekunden an, bis 1.9.4 alle
-    // 30 min); alle 30 min kommen die gemerkten Zeilen wieder ins Protokoll: das QR-Log nimmt nur dessen Ende
+    // 30 min); alle 30 min kommen die gemerkten Zeilen wieder ins Protokoll: das QR-Log nimmt nur dessen Ende. Seit
+    // 1.9.7 gezielt das Fahrzeug davor (accscan.ahead, "vorne-suche"), eine Zeile zum Feld des Solldrucks und die Felder
+    // des Telefons (accscan.phone, "telefon-suche": Kodierung des Anrufs, Name und Nummer des Anrufers)
     {
         let found = null;
         const store = host.dataDir ? require('path').join(host.dataDir, 'katalog_suche.json') : null;

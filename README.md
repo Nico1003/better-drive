@@ -234,7 +234,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.6 |
+| M Kombi (App) | 1.9.7 |
 | Cluster-Renderer (M Kombi) | 0.9.1004 |
 | Maps on cluster (M Kombi) | 0.16.1003 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -258,6 +258,20 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.7:** Wir lernen, wann ein Fahrzeug davor ist. BMW zeigt beim Abstandstempomaten ein Auto vor dem eigenen,
+sobald er jemanden erfasst hat. Das Signal, das wir dafür lesen, stand bisher in jedem Log auf „keine Anzeige“. Die App
+liest jetzt auch BMWs Schnittstelle für das Fahrzeug davor (Abstand, Art, Messung) und schreibt ihre Werte kurz ins
+Protokoll (Zeilen „vorne: …“); die Anzeige ändert sich damit noch nicht. Die Suche im Katalog läuft einmal neu und
+nennt zuerst, was dafür zählt (Zeilen „vorne-suche: …“): die möglichen Werte, die Felder mit ihren Typen und welche
+Felder BMWs Symbol „ACC mit Fahrzeug davor“ tragen. Auch die Bilder der Startanimation rechnet die App jetzt
+nebenbei in kurzen Zeitscheiben statt in einem Stück, Pixel für Pixel gleich. Oben in der Mitte sah die Karte
+abgeschnitten aus: In BMWs Anzeige mit der Karte läuft ihre Oberkante zwischen den Ringen jetzt als gerade Linie statt
+als flache Kuppel. Die M-Anzeige und das Emblem bleiben, wie sie waren. Neu ist eine Anrufkarte: Ruft jemand an, zeigt
+die Infokarte für das ganze Gespräch einen grünen Knopf mit Hörer (beim Klingeln mit einem Ring), den Namen oder die
+Nummer, falls das Auto sie meldet, den Zustand und die Dauer, und nach dem Auflegen kurz „Anruf beendet“. Wie das Auto
+den Anruf genau meldet, schreibt die App ins Protokoll (Zeilen „telefon: …“ und „telefon-suche: …“). Im Auto noch
+nicht geprüft.
 
 **M Kombi 1.9.6:** Solldruck und keine Hänger mehr beim Rechnen. Die Reifenkarte kennt jetzt BMWs Solldruck (im
 Katalog des Autos gefunden). Mit ihm wird ein Rad schon 0,2 bar darunter orange und 20 % darunter rot, und im

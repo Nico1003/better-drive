@@ -79,6 +79,11 @@
     <div class="row"><label class="t">Wunschtempo</label><button data-k="accSpeed" data-v="-10">−10</button><button data-k="accSpeed" data-v="10">+10</button><button data-k="accGap">Abstandstaste</button><button data-k="accTarget">Fahrzeug davor an/aus</button></div>
     <div class="hint">Werte wie im Auto (FASuS, QR-Log 1.8.6); „Fahrzeug davor“ ist geraten, im Auto noch nicht gesehen.</div>
    </div>
+   <div class="card"><h2>Telefon <b id="v_call"></b></h2>
+    <div class="row"><button data-k="call" data-v="1">Klingelt</button><button data-k="call" data-v="3">Wählt</button><button data-k="call" data-v="2">Gespräch</button><button data-k="call" data-v="4">Gehalten</button><button data-k="call" data-v="0">Auflegen</button></div>
+    <div class="row"><button data-k="callName">Name an/aus</button></div>
+    <div class="hint">ConnectivityAggregator.aggregatedCallState als Zahl (0 keiner, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten, wie Cockpit+); im Auto ungeprüft. Ob das Auto Name und Nummer meldet, ist offen: „Name an/aus“ schickt sie geraten in einer Hülle mit.</div>
+   </div>
    <div class="card"><h2>BMW-Anzeige</h2>
     <div class="row"><label class="t">Blinker</label><select id="blinker"><option value="0">aus</option><option value="-1">links</option><option value="1">rechts</option><option value="2">Warnblinker</option></select></div>
     <div class="row"><label><input type="checkbox" data-c="lowBeam"> Abblendlicht</label><label><input type="checkbox" data-c="highBeam"> Fernlicht</label><label><input type="checkbox" data-c="belt"> Gurt angelegt</label></div>
@@ -124,6 +129,7 @@ function apply(o) {
     case 'bind': if (L) L.binds[o.name] = o.asset; break;
     case 'uniform': if (L) { L.uniforms[o.name] = o.v; delete L.anims[o.name]; } break;
     case 'animate': if (L) L.anims[o.a.name] = o.a; break;
+    case 'stop': if (L) Object.keys(L.anims).forEach((n) => { if (L.anims[n].id === o.anim) delete L.anims[n]; }); break;
     case 'set': if (L) Object.assign(L.o, o.o); break;
     case 'drop': if (L) { dropGl(L); scene.layers.delete(o.ref); } break;
     case 'cutouts': scene.cutouts = o.c || {}; break;
@@ -180,7 +186,7 @@ function texOf(L) {
 function uval(L, name, now) {
   const a = L.anims[name];
   if (!a) return L.uniforms[name];
-  const t = now - a.t0, K = a.keys;
+  const K = a.keys, span = K[K.length - 1][0], t = a.loop && span > 0 ? (now - a.t0) % span : now - a.t0;
   if (t <= K[0][0]) return K[0].slice(1);
   for (let i = 1; i < K.length; i++) {
     if (t <= K[i][0]) { const k = (t - K[i - 1][0]) / Math.max(1e-6, K[i][0] - K[i - 1][0]); return K[i].slice(1).map((v, j) => K[i - 1][j + 1] + (v - K[i - 1][j + 1]) * k); }
@@ -543,6 +549,7 @@ function syncControls() {
   document.querySelectorAll('button[data-k=engine]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.engine));
   if (c.acc) {
     document.querySelectorAll('button[data-k=acc]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.acc.mode));
+    if (c.call) $('v_call').textContent = ['kein Anruf', 'klingelt', 'Gespräch', 'wählt', 'gehalten'][c.call.state] + (c.call.name ? ', mit Name' : '');
     $('v_acc').textContent = c.acc.mode === 'off' ? 'aus' : (c.acc.mode === 'lim' ? 'Begrenzer ' : c.acc.mode === 'pause' ? 'unterbrochen ' : 'regelt ') + c.acc.speed + ' km/h' + (c.acc.mode === 'lim' ? '' : ', ' + c.acc.bars + ' Striche' + (c.acc.target ? ', Fahrzeug davor' : ''));
   }
   const cb = { on: c.on, dataOk: c.dataOk, blocked: s.blocked, phone: s.phone, lowBeam: c.lowBeam, highBeam: c.highBeam, belt: c.belt };

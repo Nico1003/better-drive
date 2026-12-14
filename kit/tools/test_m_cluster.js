@@ -703,6 +703,53 @@ check('Startanimation (seit 1.9.5): Bilder vorab gerechnet, solange verborgen; d
     assert.strictEqual(I.sweep(0, 0.2), 0); assert.strictEqual(I.sweep(I.T.up + 10, 0.2), 1); assert.strictEqual(I.sweep(I.T.sweep, 0.2), null);
     assert(Math.abs(I.sweep(I.T.sweep - 1, 0.2) - 0.2) < 0.01);
 });
+check('Startanimation nebenbei (seit 1.9.7): Logo-Bilder in Zeitscheiben, gleiche Pixel; ihr Start rechnet den Rest, Schließen bricht ab', () => {
+    const I = require(path.join(APP, 'intro')), E = require(path.join(APP, 'emblem')), load = E.load, e0 = load();
+    const fresh = () => ({ w: e0.w, h: e0.h, pixels: Buffer.from(e0.pixels) });     // eigenes Emblem: noch nicht gerechnet
+    const N = Math.ceil(I.T.logo / I.T.frame) + 1;
+    const same = (list, e, what) => { assert.strictEqual(list.length, N, what); list.forEach((b, i) => assert(b.equals(I.logoFrame(e, i * I.T.frame)), what + ': Bild ' + i + ' anders')); };
+    try {
+        // Generator: dieselben Bilder wie am Stück, in vielen Stücken, danach im Speicher
+        const e = fresh(), g = I.logoFramesG(e);
+        let steps = 0, r = g.next();
+        while (!r.done) { steps++; r = g.next(); }
+        same(r.value, e, 'Generator');
+        assert(steps >= N * Math.floor(e.h / I.ROWS), 'nur ' + steps + ' Stücke');
+        assert.strictEqual(I.logoReady(e), r.value); assert.strictEqual(I.logoFrames(e), r.value);
+        // in der Kombi: erst die Bilder der Anzeige (1.9.6), dann ein Job für die Startanimation, verborgen
+        const build = (extra) => { const w = kombiWith({}, { t: 1e6 }, extra); w.k.prepare(); const cr = ClientMod.ClusterRender.last; cr.hello(HELLO); return w; };
+        const one = (w, j) => { const t = w.k[j].t; w.q.splice(w.q.indexOf(t), 1); t.fn(); };
+        const imgs = (w) => { while (w.k.job) one(w, 'job'); };
+        let em = fresh(); E.load = () => em;
+        const a = build({ sliceMs: 1 }); imgs(a);
+        assert(a.k.refs && a.k.logoJob && !I.logoReady(em), 'kein Job für die Startanimation');
+        let n = 0;
+        while (a.k.logoJob && n < 100000) { one(a, 'logoJob'); n++; }
+        same(I.logoReady(em) || [], em, 'in Scheiben');
+        const done = a.logs.filter((m) => /Startanimation vorab gerechnet/.test(m));
+        assert(done.length === 1 && +/in (\d+) Scheiben/.exec(done[0])[1] >= 2, a.logs.filter((m) => /Startanimation/.test(m)).join(' | '));
+        a.k.show(true, true, 'full');
+        assert(a.k.intro && a.k.intro.frames === I.logoReady(em), 'Animation ohne die gerechneten Bilder');
+        // Start der Animation mitten im Rechnen: der Rest am Stück, der Job ist weg, alle Bilder da
+        em = fresh();
+        const b = build({ sliceMs: 1 }); imgs(b); one(b, 'logoJob'); one(b, 'logoJob');
+        b.k.show(true, true, 'full');
+        assert(!b.k.logoJob, 'Job läuft nach dem Start weiter');
+        assert(b.k.intro && b.k.intro.frames === I.logoReady(em), 'Bilder beim Start nicht fertig');
+        same(b.k.intro.frames, em, 'Rest am Stück');
+        // Schließen mitten im Rechnen: nichts rechnet weiter
+        em = fresh();
+        const c = build({ sliceMs: 1 }); imgs(c); one(c, 'logoJob'); c.k.close();
+        assert(!c.k.logoJob, 'Job nach dem Schließen'); c.run(1000);
+        assert.strictEqual(I.logoReady(em), null, 'nach dem Schließen weitergerechnet');
+        // ohne sliceMs wie bis 1.9.6: ein Zeitgeber rechnet am Stück
+        em = fresh();
+        const d = build({});
+        assert(d.k.logoJob && !d.k.logoJob.gen, 'ohne Zeitscheiben anders als bisher'); d.run(0);
+        assert(!d.k.logoJob && I.logoReady(em), 'nicht gerechnet');
+        [a, b, d].forEach((w) => w.k.close());
+    } finally { E.load = load; }
+});
 check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_cluster_perf.js)', () => {
     const Perf = require(path.join(ROOT, 'kit', 'tools', 'm_cluster_perf.js'));
     const sc20 = { seconds: 46, period: { rpm: 50, speed: 50 }, jitter: 8, bunch: 0.05 };
@@ -1820,14 +1867,266 @@ check('Einzelheiten zum Abstandstempomaten (seit 1.8.6): Rohtext von FASuS und G
     assert(V.some((l) => l === 'ActiveFunctionDriverAssistenceSystemLDM: XCC_AKTIV, SLD_AKTIV'), vall);
     assert(V.some((l) => /^GapVehicleDrivingAheadWrapper: gapVehicleDrivingAhead$/.test(l)), vall);
     assert(!/Unused|\{/.test(vall) && V.length <= 40, 'kein Rohtext, kurz: ' + vall);
-    // run 'search': einmal gelesen, erst acc-werte, dann reifen-suche
+    // run 'search': einmal gelesen, seit 1.9.7 erst vorne-suche, dann eine Zeile reifen-suche, dann telefon-suche (bis
+    // 1.9.6 acc-werte)
     const sl = [], reads = [];
     A.run({ info: (m) => sl.push(m), warn: (m) => sl.push('W ' + m) }, { mode: 'search', readFile: (f, enc, cb) => { reads.push(f); cb(null, JSON.stringify(cat)); } });
     assert.strictEqual(reads.length, 1, 'Katalog mehrmals gelesen');
     const firstR = sl.findIndex((l) => /^reifen-suche: /.test(l));
-    assert(firstR > 0 && sl.slice(0, firstR).every((l) => /^acc-werte: /.test(l)) && sl.slice(firstR).every((l) => /^reifen-suche: /.test(l)), sl.join(' | '));
+    assert(firstR > 0 && sl.slice(0, firstR).every((l) => /^vorne-suche: /.test(l)) && sl.slice(firstR + 1).length >= 1 && sl.slice(firstR + 1).every((l) => /^telefon-suche: /.test(l)), sl.join(' | '));
     const bad = []; A.run({ info: (m) => bad.push(m), warn: (m) => bad.push('W ' + m) }, { mode: 'search', readFile: (f, enc, cb) => cb(null, 'kaputt') });
     assert(bad.length === 1 && /kein JSON/.test(bad[0]), bad.join(' | '));
+});
+check('Suche nach dem Fahrzeug davor (seit 1.9.7): Werte von displayGapInformation, GapVehicleAhead mit Typen und Werten, Träger der Symbole, kurz', () => {
+    const A = require(path.join(APP, 'accscan'));
+    const F = 'de.bmw.infotainment.fasustypes.FASuSTypes.', D = 'de.bmw.dasstypes.DASSTypes.', DD = 'de.bmw.infotainment.displaydatatypes.DisplayDataTypes.';
+    const ifc = (o) => ({ fields: o });
+    const cat = { instanceIDs: { 'de.bmw.dass.GapVehicleAhead': ['1'] }, datatypes: {}, interfaces: {
+        'de.bmw.infotainment.fasus.FASuS': ifc({ displayDriverAssistenceSystemLongitudinalGuidance: { dataRef: F + 'Wrapper', getter: { id: 1 }, notifier: { id: 2 } } }),
+        // wie im Auto: Felder als Objekt, nur Benachrichtigung
+        'de.bmw.dass.GapVehicleAhead': ifc({ GapVehicleDrivingAhead: { dataRef: D + 'GapVehicleDrivingAheadWrapper', notifier: { id: 3 } },
+            DataFrontVehicle: { dataRef: D + 'DataFrontVehicleWrapper', notifier: { id: 4 } } }),
+        'de.bmw.infotainment.displaydataserver.DisplayDataServer': ifc({ ldmDisplay: { dataRef: 'de.bmw.infotainment.displaydataservertypes.DisplayDataServerTypes.DisplayLDM', notifier: { id: 5 } }, other: { dataRef: 'UInt8', getter: { id: 6 } } }),
+        'de.bmw.infotainment.vehicle.TPMS': ifc({ statusTyrePressure: { dataRef: 'de.bmw.infotainment.vehicletypes.VehicleTypes.TyrePressureWrapper', getter: { id: 7 } }, statusTargetTyrePressure: { dataRef: 'de.bmw.infotainment.vehicletypes.VehicleTypes.TargetTyrePressureWrapper', getter: { id: 8 }, notifier: { id: 9 } } }),
+    } };
+    const dt = cat.datatypes;
+    dt[F + 'Wrapper'] = { members: [{ name: 'cRCx', dataRef: 'UInt8' }, { name: 'displayGapInformation', dataRef: 'FASuSTypes.DisplayGapInformation' }] };
+    dt[F + 'DisplayGapInformation'] = { values: ['ANZEIGE_DER_AI', 'KEINE_ANZEIGE_DER_AI', 'SIGNAL_UNBEFUELLT'] };
+    dt[D + 'GapVehicleDrivingAheadWrapper'] = { members: [{ name: 'statusMeasurementVehicleDrivingAhead', dataRef: D + 'StatusMeasurementVehicleDrivingAhead' }, { name: 'gapVehicleDrivingAhead', dataRef: 'UInt8' }] };
+    dt[D + 'StatusMeasurementVehicleDrivingAhead'] = { values: ['GEMESSEN', 'NICHT_GEMESSEN'] };
+    dt[D + 'DataFrontVehicleWrapper'] = { members: [{ name: 'qualifierEventDataFunctionFrontVehicle', dataRef: D + 'QualifierEventDataFunctionFrontVehicle' }, { name: 'frontVehicleGapX', dataRef: 'UInt16' }] };
+    dt[D + 'QualifierEventDataFunctionFrontVehicle'] = { values: ['EVENT_DATA_AVAILABLE', 'EVENT_DATA_NOT_AVAILABLE'] };
+    dt[DD + 'LDMIconId'] = { values: ['ACC_WITHOUT_TARGET_OBJECT', 'ACC_WITH_TARGET_OBJECT', 'OFF'] };
+    dt['de.bmw.infotainment.displaydataservertypes.DisplayDataServerTypes.DisplayLDM'] = { members: [{ name: 'iconId', dataRef: DD + 'LDMIconId' }] };
+    dt['de.bmw.infotainment.vehicletypes.VehicleTypes.TargetTyrePressureWrapper'] = { members: [{ name: 'targetPressureTyreFLH', dataRef: 'UInt16' }] };
+    const L = A.ahead(JSON.stringify(cat)), all = L.join(' | ');
+    assert(/^displayGapInformation DisplayGapInformation: ANZEIGE_DER_AI, KEINE_ANZEIGE_DER_AI, SIGNAL_UNBEFUELLT$/.test(L[0]), 'zuerst die Werte: ' + all);
+    assert.strictEqual(L[1], 'GapVehicleAhead (Instanz ["1"]): GapVehicleDrivingAhead:GapVehicleDrivingAheadWrapper s, DataFrontVehicle:DataFrontVehicleWrapper s', all);
+    assert(L.indexOf('GapVehicleDrivingAheadWrapper: statusMeasurementVehicleDrivingAhead:StatusMeasurementVehicleDrivingAhead, gapVehicleDrivingAhead:UInt8') > 1, all);
+    assert(L.indexOf('  statusMeasurementVehicleDrivingAhead: GEMESSEN, NICHT_GEMESSEN') > 1, 'Werte der Teile: ' + all);
+    assert(L.indexOf('  qualifierEventDataFunctionFrontVehicle: EVENT_DATA_AVAILABLE, EVENT_DATA_NOT_AVAILABLE') > 1, all);
+    assert(L.indexOf('Träger de.bmw.infotainment.displaydataserver.DisplayDataServer.ldmDisplay s: DisplayLDM → LDMIconId') > 1, 'Träger: ' + all);
+    assert(L.some((l) => /^LDMIconId: .*ACC_WITH_TARGET_OBJECT/.test(l)), all);
+    assert(!/other|cRCx|TyrePressure/.test(all) && L.length <= 40 && L.every((l) => l.length <= 250), all);
+    // Reihenfolge: Werte, GapVehicleAhead, Träger, Typen
+    const at = (re) => L.findIndex((l) => re.test(l));
+    assert(at(/^displayGap/) < at(/^GapVehicleAhead/) && at(/^GapVehicleAhead/) < at(/^Träger/) && at(/^Träger/) < at(/^LDMIconId/), all);
+    // viele Träger: höchstens zwölf und die Zahl der übrigen; lange Liste gekürzt
+    for (let i = 0; i < 20; i++) cat.interfaces['de.bmw.x.Display' + (i < 10 ? '0' : '') + i] = ifc({ ldm: { dataRef: 'de.bmw.infotainment.displaydataservertypes.DisplayDataServerTypes.DisplayLDM', notifier: {} } });
+    const M = A.ahead(JSON.stringify(cat));
+    assert.strictEqual(M.filter((l) => /^Träger /.test(l)).length, 12, M.join(' | '));
+    assert(M.indexOf('… 9 Träger mehr') > 0 && M.length <= 40, M.join(' | '));
+    // fehlt etwas, steht es da
+    delete cat.interfaces['de.bmw.dass.GapVehicleAhead']; delete dt[F + 'DisplayGapInformation'];
+    const N = A.ahead(JSON.stringify(cat));
+    assert(/^displayGapInformation: Typ nicht gefunden/.test(N[0]) && N[1] === 'GapVehicleAhead: nicht im Katalog', N.join(' | '));
+    // searchLines: vorne-suche, dann das Feld des Solldrucks, dann das Telefon (seit 1.9.7)
+    cat.interfaces = { 'de.bmw.infotainment.vehicle.TPMS': cat.interfaces['de.bmw.infotainment.vehicle.TPMS'] };
+    const S = A.searchLines(JSON.stringify(cat)), sr = S.findIndex((l) => /^reifen-suche: /.test(l));
+    assert.strictEqual(S[sr], 'reifen-suche: Solldruck: TPMS.statusTargetTyrePressure TargetTyrePressureWrapper rs', S.join(' | '));
+    assert(S.slice(0, sr).every((l) => /^vorne-suche: /.test(l)) && /FASuS nicht im Katalog/.test(S[0]), S.join(' | '));
+    assert.deepStrictEqual(S.slice(sr + 1), ['telefon-suche: ConnectivityAggregator: nicht im Katalog', 'telefon-suche: andere Schnittstellen der Telefonie: keine'], S.join(' | '));
+    assert.deepStrictEqual(A.searchLines('kaputt').length, 1);
+    // die Suche hat eine neue Fassung: läuft im Auto einmal neu
+    assert(/^[0-9a-f]{8,}$/.test(A.PRINT), A.PRINT);
+});
+check('Fahrzeug davor im Protokoll (seit 1.9.7): GapVehicleAhead abonniert, erste Werte, Zustände bei Änderung, Zahlen nur mit Tempomat alle 5 s, begrenzt', () => {
+    const Ah = require(path.join(APP, 'ahead'));
+    const b = Ah.brief({ cRCDataFrontVehicle: 3, aLIVDataFrontVehicle: 4, frontVehicleObjectID: 7, frontVehicleGapX: 250, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE' });
+    assert.deepStrictEqual(b.all, { id: 7, x: 250, q: 'EVENT_DATA_AVAILABLE' });
+    assert.strictEqual(b.state, '{"q":"EVENT_DATA_AVAILABLE"}'); assert.strictEqual(b.nums, '{"x":250}');
+    const logs = [], clk = { t: 1000 }, w = {};
+    let accSt = null;
+    const acc = { state: () => accSt, v: { displayGapInformation: 'KEINE_ANZEIGE_DER_AI' } };
+    const signals = { watch: (iface, inst, h) => { w.iface = iface; w.inst = inst; w.h = h; return Promise.resolve({ available: true }); } };
+    const a = new Ah.Ahead({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, signals, acc, clock: () => clk.t });
+    a.start();
+    assert.strictEqual(w.iface, 'de.bmw.dass.GapVehicleAhead'); assert.strictEqual(w.inst, '1');
+    assert.deepStrictEqual(Object.keys(w.h).sort(), ['DataFrontVehicle', 'DataFrontVehicleExtended', 'GapVehicleDrivingAhead']);
+    const front = (x, ms) => { clk.t += ms || 0; w.h.DataFrontVehicle(Object.assign({ cRCDataFrontVehicle: clk.t % 256, frontVehicleObjectID: 0, frontVehicleGapX: 0, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_NOT_AVAILABLE' }, x)); };
+    const seen = { frontVehicleObjectID: 9, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE' };
+    front({});
+    assert.deepStrictEqual(logs, ['vorne: erstes front {"id":0,"x":0,"q":"EVENT_DATA_NOT_AVAILABLE"} | ACC aus, ai KEINE_ANZEIGE_DER_AI']);
+    front({}, 100); front({ frontVehicleGapX: 300 }, 6000);                 // gleich, nur die Prüfsumme anders; Zahl ohne Tempomat
+    assert.strictEqual(logs.length, 1, logs.join(' | '));
+    front(Object.assign({ frontVehicleGapX: 310 }, seen), 100);              // Zustand neu: gleich
+    assert.strictEqual(logs[1], 'vorne: front {"id":9,"x":310,"q":"EVENT_DATA_AVAILABLE"} | ACC aus, ai KEINE_ANZEIGE_DER_AI');
+    accSt = { mode: 'acc', active: true };
+    front(Object.assign({ frontVehicleGapX: 320 }, seen), 1000);             // mit Tempomat, aber erst 1 s her
+    assert.strictEqual(logs.length, 2, logs.join(' | '));
+    front(Object.assign({ frontVehicleGapX: 330 }, seen), 4100);             // 5,1 s her
+    assert.strictEqual(logs[2], 'vorne: front {"id":9,"x":330,"q":"EVENT_DATA_AVAILABLE"} | ACC an, ai KEINE_ANZEIGE_DER_AI');
+    front(Object.assign({}, seen, { frontVehicleGapX: 330, frontVehicleObjectID: 11 }), 6000);   // nur die ID: keine Zeile
+    assert.strictEqual(logs.length, 3, logs.join(' | '));
+    // die anderen Felder eigen; lange Werte gekürzt; höchstens MAX_LOG Zeilen
+    w.h.GapVehicleDrivingAhead({ statusMeasurementVehicleDrivingAhead: 1, gapVehicleDrivingAhead: 40, big: 'x'.repeat(1000) });
+    assert(/^vorne: erstes gap \{"mess":1,"gap":40,"big":"x+…$/.test(logs[3]) && logs[3].length <= 280, logs[3]);
+    for (let i = 0; i < 300; i++) w.h.DataFrontVehicleExtended({ frontVehicleExtendedObjectType: i % 2 ? 'TRUCK_BUS_VAN' : 'CAR_WITH_OR_WITHOUT_TRAILER' });
+    assert.strictEqual(logs.length, Ah.MAX_LOG, 'nicht begrenzt: ' + logs.length);
+    assert(logs.every((l) => /^vorne: /.test(l) && l.length <= 280));
+    assert.strictEqual(a.n.DataFrontVehicleExtended, 300, 'Werte nicht gezählt');
+    // ohne Tempomat-Objekt und mit kaputtem Wert: wirft nicht
+    const b2 = new Ah.Ahead({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, signals, acc: null });
+    b2.start(); w.h.DataFrontVehicle(null); w.h.GapVehicleDrivingAhead(5);
+    assert(/^vorne: erstes front null \| ACC aus$/.test(logs[logs.length - 2]), logs.slice(-2).join(' | '));
+    // app.json: optional, drei Felder nur mit Benachrichtigung; main.js startet es mit dem Tempomaten
+    const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), s = app.signals['de.bmw.dass.GapVehicleAhead'];
+    assert(s && s._optional && s.GapVehicleDrivingAhead === 's' && s.DataFrontVehicle === 's' && s.DataFrontVehicleExtended === 's', JSON.stringify(s));
+    assert(/new Ahead\(\{ log, signals: host\.signals, acc \}\)\.start\(\)/.test(fs.readFileSync(path.join(APP, 'main.js'), 'utf8')), 'main.js startet es nicht');
+});
+check('Telefon im Katalog (seit 1.9.7): Felder von ConnectivityAggregator mit Typen, Werten und Teilen, andere Schnittstellen der Telefonie, kurz', () => {
+    const A = require(path.join(APP, 'accscan'));
+    const T = 'de.bmw.infotainment.connectivity.telephonytypes.TelephonyTypes.', ifc = (o) => ({ fields: o });
+    const cat = { instanceIDs: { [A.PHONE_IF]: ['1'] }, datatypes: {}, interfaces: {
+        [A.PHONE_IF]: ifc({ aggregatedCallState: { dataRef: T + 'AggregatedCallState', getter: {}, notifier: {} }, activeCalls: { dataRef: T + 'CallList', notifier: {} }, signalLevel: { dataRef: 'UInt8', notifier: {} } }),
+        'de.bmw.infotainment.connectivity.telephony.Telephony': ifc({ callInfo: { dataRef: T + 'CallInfo', notifier: {} }, battery: { dataRef: 'UInt8', getter: {} } }),
+        'de.bmw.infotainment.vehicle.TPMS': ifc({ statusTyrePressure: { dataRef: 'UInt8', getter: {} } }),
+    } };
+    const dt = cat.datatypes;
+    dt[T + 'AggregatedCallState'] = { values: ['CALL_STATE_IDLE', 'CALL_STATE_INCOMING', 'CALL_STATE_ACTIVE'] };
+    dt[T + 'CallList'] = { members: [{ name: 'callerName', dataRef: 'String' }, { name: 'info', dataRef: T + 'CallInfo' }] };
+    dt[T + 'CallInfo'] = { members: [{ name: 'number', dataRef: 'String' }] };
+    const L = A.phone(JSON.stringify(cat)), all = L.join(' | ');
+    assert.strictEqual(L[0], 'ConnectivityAggregator (Instanz ["1"]): aggregatedCallState:AggregatedCallState rs, activeCalls:CallList s, signalLevel:UInt8 s', all);
+    assert.strictEqual(L[1], 'AggregatedCallState: CALL_STATE_IDLE, CALL_STATE_INCOMING, CALL_STATE_ACTIVE', 'zuerst die Werte des Anrufs: ' + all);
+    assert(L.indexOf('CallList: callerName:String, info:CallInfo') > 1 && L.indexOf('  info CallInfo: number:String') > 1, 'Teile: ' + all);
+    // andere Schnittstellen nur mit Feldern, die nach Anruf, Name oder Nummer klingen; nichts außerhalb der Telefonie
+    assert(L.indexOf('de.bmw.infotainment.connectivity.telephony.Telephony: callInfo:CallInfo s') > 1 && !/battery|TPMS/.test(all), all);
+    assert(L.length <= 30 && L.every((l) => l.length <= 250), all);
+    // viele Schnittstellen: höchstens acht und die Zahl der übrigen
+    for (let i = 0; i < 12; i++) cat.interfaces['de.bmw.x.telephony.T' + (i < 10 ? '0' : '') + i] = ifc({ callerName: { dataRef: 'String', notifier: {} } });
+    const M = A.phone(JSON.stringify(cat));
+    assert(M.indexOf('… 5 Schnittstellen der Telefonie mehr') > 0 && M.length <= 30, M.join(' | '));
+    delete cat.interfaces[A.PHONE_IF];
+    assert.strictEqual(A.phone(JSON.stringify(cat))[0], 'ConnectivityAggregator: nicht im Katalog');
+    assert.deepStrictEqual(A.phone('kaputt').length, 1);
+});
+check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder Name gedeutet, Name und Nummer, Dauer ab dem Gespräch, beendet kurz, hängengeblieben weg', () => {
+    const Info = require(path.join(APP, 'info'));
+    [[0, 'idle'], [1, 'ringing'], [2, 'active'], [3, 'dialing'], [4, 'held'], ['2', 'active'], ['INCOMING', 'ringing'], ['CALL_STATE_DISCONNECTED', 'idle'], ['INACTIVE', 'idle'],
+        ['ACTIVE', 'active'], ['ON_HOLD', 'held'], ['OUTGOING_CALL', 'dialing'], ['ringing', 'ringing'], [{ aggregatedCallState: 1 }, 'ringing'], [{ callState: { value: 'TALKING' } }, 'active']]
+        .forEach((q) => assert.strictEqual((Info.callOf(q[0]) || {}).state, q[1], JSON.stringify(q[0])));
+    [5, -1, 1.5, 'x', '', null, undefined, {}, { foo: 1 }].forEach((v) => assert.strictEqual(Info.callOf(v), null, JSON.stringify(v)));
+    assert.deepStrictEqual(Info.callOf({ aggregatedCallState: 'INCOMING', callerName: ' Anna\u0000 Schmidt ', phoneNumber: '+49 170 1' }), { state: 'ringing', name: 'Anna Schmidt', number: '+49 170 1' });
+    assert.deepStrictEqual(Info.callOf({ state: 2, nameState: 'X', callType: 'Y' }), { state: 'active', name: '', number: '' });
+    // abonniert mit start() (Instanz 1); erst nach dem ersten Klingeln ein Anruf
+    const h = {}, inst = {}, clk = { t: 5e6 }, il = [];
+    const signals = { watch: (iface, i, hs) => { h[iface] = hs; inst[iface] = i; return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info: (m) => il.push(m), warn() {} }, signals, clock: () => clk.t });
+    let urgent = 0; info.onUrgent = () => urgent++;
+    info.start();
+    assert.strictEqual(inst[Info.IF.tel], '1');
+    const feed = h[Info.IF.tel].aggregatedCallState, call = () => info.data().call;
+    assert.strictEqual(typeof feed, 'function', 'aggregatedCallState nicht abonniert');
+    feed(0);
+    assert.strictEqual(call(), null); assert.strictEqual(urgent, 0, 'kein Anruf: nichts eilig');
+    assert(il.some((l) => /^zusatz: erstes ConnectivityAggregator\.aggregatedCallState 0$/.test(l)), 'erste Meldung nicht im Protokoll: ' + il.join(' | '));
+    feed(1);
+    assert.deepStrictEqual(call(), { state: 'ringing', name: '', number: '', ms: null }); assert.strictEqual(urgent, 1, 'Klingeln nicht eilig');
+    assert.strictEqual(il[il.length - 1], 'telefon: klingelt');
+    // Gespräch: die Dauer zählt ab hier, auch über "gehalten" hinweg; dieselbe Meldung noch einmal ändert nichts
+    clk.t += 8000; feed(2); clk.t += 65000;
+    assert.deepStrictEqual(call(), { state: 'active', name: '', number: '', ms: 65000 });
+    const n = il.length, r = info.rev; feed(2); assert(il.length === n && info.rev === r, 'gleicher Zustand neu gemeldet');
+    feed(4); clk.t += 5000; assert.deepStrictEqual(call(), { state: 'held', name: '', number: '', ms: 70000 });
+    feed('ACTIVE'); clk.t += 1000; assert.strictEqual(call().ms, 71000, 'Dauer nach dem Halten neu');
+    // aufgelegt: CALL_END_MS lang "beendet" mit der Dauer, dann nichts
+    feed(0);
+    assert.deepStrictEqual(call(), { state: 'ended', name: '', number: '', ms: 71000 });
+    assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, Gespräch 71 s');
+    clk.t += Info.CALL_END_MS - 10; assert(call() && call().state === 'ended');
+    clk.t += 20; assert.strictEqual(call(), null, 'beendet zu lange');
+    // neuer Anruf mit Name, die Nummer kommt nach: neu gezählt, Name und Nummer im Protokoll
+    feed({ aggregatedCallState: 'INCOMING', callerName: 'Anna Schmidt' });
+    assert.deepStrictEqual(call(), { state: 'ringing', name: 'Anna Schmidt', number: '', ms: null });
+    assert.strictEqual(il[il.length - 1], 'telefon: klingelt (Anna Schmidt)');
+    const u = urgent; feed({ aggregatedCallState: 'INCOMING', callerName: 'Anna Schmidt', number: '0171 2' });
+    assert.strictEqual(call().number, '0171 2'); assert.strictEqual(urgent, u + 1, 'Nummer nicht eilig');
+    // nicht angenommen: gleich weg (kein "beendet" ohne Gespräch)
+    feed(0); assert.strictEqual(call(), null, 'verpasster Anruf als beendet');
+    // klingelt ohne Ende (eine Meldung fehlt): nach CALL_STALE_MS kein Anruf mehr; danach zählt "Gespräch" als neuer
+    feed({ aggregatedCallState: 1, callerName: 'Bernd' }); clk.t += Info.CALL_STALE_MS - 1; assert.strictEqual(call().state, 'ringing');
+    clk.t += 2; assert.strictEqual(call(), null, 'hängt');
+    feed(2); assert.deepStrictEqual(call(), { state: 'active', name: '', number: '', ms: 0 });
+    // im Gespräch klingelt nichts mehr hängen: ein langes Gespräch bleibt
+    clk.t += 3 * Info.CALL_STALE_MS; assert.strictEqual(call().ms, 3 * Info.CALL_STALE_MS);
+    // unlesbar: ins Protokoll, Zustand bleibt
+    feed('Quatsch'); assert(/^zusatz: Anruf nicht lesbar: /.test(il[il.length - 1])); assert.strictEqual(call().state, 'active');
+    // im Manifest, optional
+    const man = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).signals[Info.IF.tel];
+    assert(man && man._optional && man.aggregatedCallState === 'rs', 'app.json: ' + JSON.stringify(man));
+});
+check('Anrufkarte (seit 1.9.7): vor jeder Karte (auch vor der BC-Taste), Knopf mit Ring beim Klingeln, Name, Zustand, Dauer; danach zurück', () => {
+    // Inhalt je Zustand
+    const c = (k) => Wg.card('call', { info: { call: k } });
+    assert.strictEqual(c(null), null); assert.strictEqual(Wg.card('call', {}), null); assert.strictEqual(c({ state: 'idle' }), null);
+    const ring = c({ state: 'ringing', name: '', number: '', ms: null });
+    assert.deepStrictEqual([ring.kind, ring.l1, ring.l2, ring.foot, ring.icon, ring.center], ['call', 'Eingehender Anruf', '', '', 'ringing', true]);
+    const act = c({ state: 'active', name: 'Anna Schmidt', number: '0171', ms: 83400 });
+    assert.deepStrictEqual([act.l1, act.l2, act.foot, act.footAlign], ['Anna Schmidt', 'Telefonat', '1:23', 'center']);
+    assert.deepStrictEqual([c({ state: 'active', name: '', number: '0171 2', ms: 0 }).l1, c({ state: 'held', name: '', number: '', ms: 3723000 }).foot], ['0171 2', '1:02:03']);
+    assert.strictEqual(c({ state: 'dialing', name: 'Bernd', number: '', ms: null }).l2, 'Ausgehender Anruf');
+    assert.strictEqual(c({ state: 'ended', name: '', number: '', ms: 5000 }).l1, 'Anruf beendet');
+    // Form: Knopf, Name, Zustand, Dauer passen in die Karte
+    const sh = Wg.shape(act);
+    assert(sh.rows.callIcon === 12 && sh.rows.main >= 12 + Wg.CALL.size && sh.rows.sub > sh.rows.main && sh.rows.foot > sh.rows.sub && sh.h <= Wg.BOX.h, JSON.stringify(sh));
+    // Shader: eigene Uniforms, keine Namen des Renderers, keine reservierten Wörter von GLSL ES
+    ['u_cs', 'u_cc', 'u_hc', 'u_rot', 'u_on', 'u_ring', 'gl_FragColor'].forEach((u) => assert(Wg.FS_CALL.indexOf(u) >= 0, 'ohne ' + u));
+    Wg.RESERVED.forEach((u) => assert(!new RegExp('\\b' + u + '\\b').test(Wg.FS_CALL), 'Name des Renderers ' + u));
+    assert(!/\b(half|active|input|output|long|short|double|fixed|unsigned|filter|sample)\b/.test(Wg.FS_CALL), 'reserviertes Wort');
+    assert(!/undefined|NaN|\$\{|#version|\bfor\s*\(/.test(Wg.FS_CALL), 'JS-Rest im Shader');
+    assert((Wg.FS_CALL.match(/\(/g) || []).length === (Wg.FS_CALL.match(/\)/g) || []).length, 'Klammern');
+    // in der App: Musik spielt, mit der BC-Taste die Fahrt gewählt; ein Anruf geht vor
+    const clk = { t: 9.1e6 };
+    const x = { speed: 50, oil: 95, coolant: 90, info: { range: 420, media: { title: 'Song', artist: 'Band', playing: true, elapsed: 1000, total: 200000 }, bc: 0, call: null } };
+    const { k, run } = kombiWith({ map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'auto', wPlate: 'soft' }, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    const st = () => k.widgetState(), ic = k.wg.fx.callIcon;
+    assert(ic, 'kein Knopf angelegt');
+    assert.strictEqual(st().card, 'media');
+    x.info.bc = 1; run(600); x.info.bc = 2; run(600);
+    assert.strictEqual(st().pick, 'temps'); assert.strictEqual(st().card, 'temps');
+    const anims = () => cr.msgs.filter((m) => m.op === 'animate' && m.ref === ic.ref && m.o.name === 'u_ring');
+    assert.strictEqual(cr.layers.get(ic.ref).o.visible, false, 'Knopf ohne Anruf zu sehen');
+    // klingelt: Anrufkarte, Knopf grün, Ring läuft im Renderer im Kreis
+    x.info.call = { state: 'ringing', name: '', number: '', ms: null }; run(600);
+    assert.strictEqual(st().card, 'call'); assert.strictEqual(st().texts.main, 'Eingehender Anruf');
+    assert.strictEqual(cr.layers.get(ic.ref).o.visible, true, 'Knopf nicht zu sehen');
+    assert.deepStrictEqual(st().call, { icon: 'ringing', ring: true });
+    assert(anims().length === 1 && anims()[0].o.loop === true && anims()[0].o.keys[1][0] === Wg.CALL.ring, 'Ring: ' + JSON.stringify(anims()));
+    const K = k.wg.L.plateK, r = cr.layers.get(ic.ref).o;
+    assert(Math.abs(r.x + r.w / 2 - (K.x + K.w / 2)) <= 0.5 && r.y >= K.y && r.y + r.h <= K.y + K.h, 'Knopf nicht mittig in der Karte: ' + JSON.stringify(r));
+    const last = (u) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === ic.ref && m.name === u).pop().v;
+    assert.deepStrictEqual(last('u_cc'), Wg.CALL_COL.ringing); assert.deepStrictEqual(last('u_on'), [1]);
+    // im Takt nichts neu am Knopf
+    const n0 = cr.msgs.filter((m) => m.ref === ic.ref).length; run(1500); assert.strictEqual(cr.msgs.filter((m) => m.ref === ic.ref).length, n0, 'Knopf je Takt neu');
+    // Gespräch: Name, Zustand, Dauer (mittig); der Ring steht
+    x.info.call = { state: 'active', name: 'Anna Schmidt', number: '', ms: 42000 }; run(600);
+    assert.deepStrictEqual([st().texts.main, st().texts.sub, st().texts.foot], ['Anna Schmidt', 'Telefonat', '0:42']);
+    assert.strictEqual(k.wg.el.foot.align, 'center');
+    assert.deepStrictEqual(st().call, { icon: 'active', ring: false }); assert.deepStrictEqual(last('u_on'), [0]);
+    const stop = anims().pop(); assert(stop.o.anim && !stop.o.loop && stop.o.keys.length === 1, 'Ring nicht angehalten: ' + JSON.stringify(stop));
+    x.info.call.ms = 43000; run(600); assert.strictEqual(st().texts.foot, '0:43');
+    // BC-Taste im Gespräch: die Karte bleibt beim Anruf
+    x.info.bc = 3; run(600); assert.strictEqual(st().card, 'call');
+    // beendet: rot, liegender Hörer; danach die gewählte Karte wieder, Knopf weg
+    x.info.call = { state: 'ended', name: 'Anna Schmidt', number: '', ms: 60000 }; run(600);
+    assert.deepStrictEqual(last('u_cc'), Wg.CALL_COL.ended); assert.deepStrictEqual(last('u_rot'), [Wg.CALL.down]);
+    x.info.call = null; run(600);
+    assert.notStrictEqual(st().card, 'call'); assert.strictEqual(cr.layers.get(ic.ref).o.visible, false, 'Knopf nach dem Anruf');
+    assert.strictEqual(st().call, null);
+    // Einstellung "keine Karte": auch kein Anruf
+    k.opts = ((o0) => () => Object.assign(o0(), { wRight: 'off' }))(k.opts);
+    x.info.call = { state: 'ringing', name: '', number: '', ms: null }; run(600);
+    assert.strictEqual(st().card, null);
+    // Zusatzanzeigen weg, während es klingelt: der Ring hält an
+    k.opts = ((o0) => () => Object.assign(o0(), { wRight: 'auto' }))(k.opts); run(600);
+    assert.deepStrictEqual(st().call, { icon: 'ringing', ring: true });
+    cr.emit('hosting', 'map', { state: 'lost' }); run(600);
+    assert.strictEqual(k.wg.ringAnim, null, 'Ring läuft ohne Anzeigen weiter');
 });
 check('Suche nach Solldruck der Reifen (seit 1.9.0): ganze Schnittstelle TPMS mit Datentypen, andere Reifen-Treffer, run mit eigenem Präfix', () => {
     const A = require(path.join(APP, 'accscan'));
@@ -2441,7 +2740,7 @@ check('Wunschtempo gleitet (seit 1.9.3): Strich und Zahl am Tacho weich zum neue
     const u2 = cr2.msgs.filter((m) => m.op === 'uniform' && m.ref === d.k.refs.fx.L && m.name === 'u_acc').pop().v;
     assert.deepStrictEqual(u2, Sh.accMark(ad, d.k.opts())); assert.strictEqual(d.k.accGl, null);
 });
-check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante, unten bis 606 ohne Aussparung', () => {
+check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7, oben in der Mitte gerade seit 1.9.7): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante an den Seiten, unten bis 606 ohne Aussparung', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
     assert.strictEqual(m.w * m.h, Art.mapMask(o).w * Art.mapMask(o).h, 'anderes Raster als das Kartenfenster');
@@ -2450,6 +2749,34 @@ check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7): Randlini
     const sum = (px) => px.reduce((t, v) => t + v, 0), big = sum(m.pixels) / sum(Art.mapMask(o).pixels);
     assert(big > 1.15, 'kaum größer als das Kartenfenster der M-Anzeige (' + big.toFixed(2) + ')');
     assert(at(960, 125) > 0.5 && Art.mapMask(o).pixels[Math.floor((125 - M.y) / 2) * m.w + Math.floor((960 - M.x) / 2)] === 0, 'oben in der Mitte nicht höher als das Kartenfenster');
+    // seit 1.9.7 oben in der Mitte gerade (im Auto gewünscht, auf einem Bild als roter Strich bei etwa y 116 von x 724
+    // bis 1186): bis flatIn px von der Mitte waagrecht auf der Höhe, die die Linie bis 1.9.6 240 px neben der Mitte hatte;
+    // bis flatOut ohne Knick zurück, ab flatOut wie bis 1.9.6
+    const B = Art.BMW, cut = (x, f) => { for (let y = M.y; y < M.y + M.h; y += 0.25) if (Art.bmwAt(x, y) >= (f || 0.5)) return y; return -1; };
+    const was = (x, y) => { const keep = { flatIn: B.flatIn, flatOut: B.flatOut }; Object.assign(B, { flatIn: 0, flatOut: 0 }); const v = Art.bmwAt(x, y); Object.assign(B, keep); return v; };
+    const half0 = cut(960);
+    const at240 = B.top + B.topRise * Math.pow((B.flatIn + B.flatOut) / 2 / B.span, 2) + B.vfeather / 2;
+    assert(Math.abs(half0 - at240) <= 0.25 && Math.abs(at240 - 112.8) < 0.05, 'Mitte nicht auf der Höhe von 240 px daneben: ' + half0 + ' / ' + at240);
+    // gerade bis zum Ende des Strichs (nur ganz außen senkt der seitliche Saum an BMWs Ringen sie um höchstens 2 px)
+    for (let d = 0; d <= 236; d += 4) [-1, 1].forEach((sg) => {
+        const x = 960 + sg * d;
+        assert(cut(x) - half0 >= 0 && cut(x) - half0 <= (d <= B.flatIn ? 0.75 : 2), 'nicht gerade bei x ' + x + ': ' + cut(x) + ' / ' + half0);
+        assert(Math.abs(cut(x, 0.95) - cut(960, 0.95)) <= 0.25, 'deckend nicht gerade bei x ' + x);
+        assert(cut(x, 0.05) - cut(960, 0.05) <= 1.75, 'Beginn nicht gerade bei x ' + x);
+    });
+    // auf dem roten Strich (y 116, x 724-1186) überall gut die Hälfte der Karte
+    const red = Art.bmwAt(960, 116);
+    assert(red > 0.55 && red < 0.7, 'am Strich: ' + red.toFixed(2));
+    for (let x = 724; x <= 1186; x += 6) assert(Math.abs(Art.bmwAt(x, 116) - red) < 0.07, 'am Strich nicht gleich bei x ' + x + ': ' + Art.bmwAt(x, 116).toFixed(3));
+    // nach außen ohne Knick und ohne Stufe in die Linie von bisher, gleich links und rechts; nirgends höher als die Mitte
+    let lastCut = half0;
+    for (let d = 0; d <= 420; d += 2) {
+        const c = cut(960 - d); assert(c >= lastCut && c === cut(960 + d) && c - lastCut <= 0.5, 'oben nicht stetig bei ' + d + ': ' + lastCut + ' -> ' + c); lastCut = c;
+    }
+    [B.flatOut, 300, 360, 420].forEach((d) => [-1, 1].forEach((sg) => { for (let y = 80; y < 160; y += 2) { const x = 960 + sg * d; assert(Math.abs(Art.bmwAt(x, y) - was(x, y)) < 1e-9, 'außen anders als bis 1.9.6 bei ' + [x, y]); } }));
+    // unter dem sichtbaren Teil des Emblems (Standard-Einpassung, „Emblem: Auch in BMWs Anzeige“) so gut wie keine Karte
+    const Emblem = require(path.join(APP, 'emblem')), Em = Emblem.load(), eb = Emblem.box(o);
+    for (let y = 0; y < Em.h; y++) for (let x = 0; x < Em.w; x += 2) if (Em.pixels[(y * Em.w + x) * 4 + 3] > 40) assert(Art.bmwAt(eb.x + x, eb.y + y) < 0.05, 'Karte unter dem Emblem bei ' + [eb.x + x, eb.y + y]);
     // keine gerade Kante: am Rand des Kartenrechtecks (links und rechts) überall nichts, die Karte endet vorher weich
     for (let y = M.y; y < M.y + M.h; y += 4) { assert.strictEqual(at(M.x + 4, y), 0, 'links am Rechteck bei y ' + y); assert.strictEqual(at(M.x + M.w - 4, y), 0, 'rechts am Rechteck bei y ' + y); }
     // Saum: beginnt wie bis 1.8.6 an der Randlinie (x 152 / 1768 auf halber Höhe), seit 1.8.7 aber über gut 120 px

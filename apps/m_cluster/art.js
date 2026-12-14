@@ -391,8 +391,21 @@ function backMask(opts) { return mapMasks(opts).back; }
  * Wie bei Cockpit+ ohne Aussparung für Meldungen: BMWs Kasten der Check-Control-Meldungen liegt unter y 606 (die
  * Tasche unten in der Mitte von 1.8.5 ist seit 1.8.6 wieder weg, im Auto gewünscht). Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
  * Raster wie mapMask (über Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset,
- * wenn die Ansicht wechselt. */
-const BMW = { mid: 960, feather: 130, ease: 1.6, vfeather: 44, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560 };
+ * wenn die Ansicht wechselt.
+ * Seit 1.9.7 oben in der Mitte gerade (im Auto sah die Karte dort abgeschnitten aus; auf einem Bild aus dem Simulator
+ * als gerader Strich gewünscht, etwa y 116 von x 724 bis 1186): bis 1.9.6 lief die obere Linie als flache Kuppel über
+ * die ganze Breite (BMW.top + BMW.topRise * (Abstand zur Mitte / span)^2), in der Mitte am höchsten. Jetzt zwischen den
+ * oberen Enden von BMWs Ringen waagrecht, auf der Höhe, die sie bis dahin 240 px neben der Mitte hatte (Beginn y 90,8,
+ * halb y 112,8, deckend y 134,8): der Abstand zur Mitte zählt dort bis BMW.flatIn px als (flatIn + flatOut) / 2, bis
+ * flatOut geht er quadratisch, ohne Knick, in den echten über. Ab flatOut (unter BMWs obersten Ziffern "330" und "6"
+ * und weiter außen) genau wie bisher. Ein kurz gebauter Bogen nach oben (Karte in der Mitte höher, Emblem dafür
+ * höher) war im Auto nicht gewünscht. */
+const BMW = { mid: 960, feather: 130, ease: 1.6, vfeather: 44, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, flatIn: 200, flatOut: 280 };
+/** Abstand zur Mitte für die obere Linie: bis flatIn fest (dort waagrecht), bis flatOut weich (stetig, ohne Knick) zum echten */
+function flatAx(ax) {
+    const i = BMW.flatIn, o = BMW.flatOut, m = (i + o) / 2;
+    return ax >= o ? ax : ax <= i ? m : m + (ax - i) * (ax - i) / (2 * (o - i));
+}
 /** halbe Breite der Randlinie und Faktor waagrechter -> senkrechter Abstand je Bildschirmhöhe (Zahlen von Cockpit+) */
 function bmwEdge(y) {
     if (y <= 360) {
@@ -405,7 +418,7 @@ function bmwEdge(y) {
 /** Deckkraft der Karte in BMWs Anzeige (0..1) am Bildschirmpunkt sx, sy */
 function bmwAt(sx, sy) {
     const ax = Math.abs(sx - BMW.mid), e = bmwEdge(sy), fv = BMW.vfeather;
-    const tt = Math.min(ax / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
+    const tt = Math.min(flatAx(ax) / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
     // seitlich: Anteil des Saums innen an der Randlinie (senkrecht zu ihr gemessen), ausklingend
     const ts = Math.max(0, Math.min(1, (e[0] - ax) * e[1] / BMW.feather)), side = 1 - Math.pow(1 - ts, BMW.ease);
     const top = smooth(0, fv, sy - (BMW.top + BMW.topRise * tt * tt)), bot = smooth(0, fv, BMW.bottom - BMW.bottomFall * tb * tb - sy);

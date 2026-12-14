@@ -10,6 +10,10 @@
  *     (links Nm, rechts kW aus Drehmoment und Drehzahl) mit Außenkante, Strichen und Skala, stufenlos rot gefüllt, mit
  *     Spitzenmarke (power(), bis zu 30x je Sekunde; BMWs eigene Nm/kW
  *     verschwinden im Comfort mit der M-Anzeige). Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
+ *   - seit 1.9.7 ein Anruf über das Handy (info.callNow) in der Infokarte, solange er läuft, vor jeder anderen Karte
+ *     (wie BMWs eigene Anrufkarte): oben ein runder Knopf mit Hörer (grün; klingelt oder wählt es, läuft ein Ring nach
+ *     außen, im Renderer animiert; gehalten orange; nach dem Auflegen rot mit liegendem Hörer, CALL_END_MS), darunter
+ *     Name oder Nummer (falls das Auto sie meldet, sonst der Zustand), der Zustand und die Dauer des Gesprächs.
  *   - seit 1.8.7 der Abstandstempomat (acc.js), seit 1.9.1 wie in BMWs Anzeige (Foto aus dem Auto): über dem
  *     Digitaltempo das Auto davor von hinten (silbern, mit Rückleuchten und Schatten), darunter ein dunkelgrüner Teppich
  *     in Perspektive mit so vielen hellgrünen Streifen, wie die Abstandsstufe sagt (1 bis 4; der Teppich wächst von
@@ -54,7 +58,7 @@ const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
 const SWAP_FROM = 0.1;       // ab dieser Deckkraft blendet der neue Inhalt ein
 const GROW_MS = 200;         // Platte des Tempos bei 9 <-> 10 <-> 100 km/h
 const GAP_MS = 360;          // Teppich des Tempomaten gleitet in die neue Abstandsstufe (seit 1.9.2)
-const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover', 'pwL', 'pwR', 'pwL0', 'pwR0', 'pwLu', 'pwRu', 'pwBars', 'tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR'];
+const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover', 'pwL', 'pwR', 'pwL0', 'pwR0', 'pwLu', 'pwRu', 'pwBars', 'tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR', 'callIcon'];
 // Name der Uniform des Fortschritts (nie u_p: das ist auf iDrive 7 die Projektionsmatrix des Renderers)
 const U_PROG = 'u_prog';
 /** Uniforms, die der Renderer selbst füllt (mat4); kein Shader der App darf sie anders deklarieren */
@@ -69,6 +73,12 @@ const LOW_BAR = 1.8;
 const TP = { w: 120, h: 152, front: 36, rear: 116, ax: 34, rw: 14, rh: 32, val: 66, alarm: 1.5, diff: 0.3, under: 0.2, short: 0.2 };
 const TP_COL = { ok: [0.30, 0.85, 0.42, 1], low: [1, 0.6, 0.1, 1], alarm: [1, 0.25, 0.2, 1], none: [0.45, 0.48, 0.52, 1],
     body: [0.2, 0.23, 0.27, 0.95], line: [0.72, 0.76, 0.81, 1], glass: [0.07, 0.09, 0.12, 1] };
+/* Anruf (seit 1.9.7): Knopf CALL.size px im Quadrat (Kreis mit Platz für den Ring), ein Puls in CALL.ring ms; Zeilen je
+ * Zustand (CALL_TITLE) und Farbe des Knopfs (CALL_COL; der Hörer weiß); nach dem Auflegen liegt der Hörer (CALL.down rad) */
+const CALL = { size: 80, ring: 1400, down: 2.36 };
+const CALL_TITLE = { ringing: 'Eingehender Anruf', dialing: 'Ausgehender Anruf', active: 'Telefonat', held: 'Gehalten', ended: 'Anruf beendet' };
+const CALL_COL = { ringing: [0.22, 0.78, 0.36, 1], dialing: [0.22, 0.78, 0.36, 1], active: [0.22, 0.78, 0.36, 1], held: [1, 0.6, 0.1, 1],
+    ended: [0.9, 0.24, 0.2, 1], hand: [1, 1, 1, 1] };
 /** Zustand eines Rads: v bar, w Rad auf derselben Achse, s Solldruck des Rads (bar, oder keiner) */
 function tyreState(v, w, s) {
     if (typeof v !== 'number' || !isFinite(v)) return 'none';
@@ -279,6 +289,15 @@ function card(kind, x, coldOil) {
         if (kw === null) return null;
         return { kind: 'power', head: '', l1: '', l2: '', l3: '', foot: '', c1: COL.text, bar: null, kw, nm: Math.max(0, x.torque) };
     };
+    // Anruf (seit 1.9.7): Knopf oben, Name oder Nummer fett (ohne beides der Zustand), darunter der Zustand, die Dauer
+    const call = () => {
+        const k = i.call;
+        if (!k || !CALL_TITLE[k.state]) return null;
+        const who = k.name || k.number || '', title = CALL_TITLE[k.state];
+        const dur = has(k.ms) && k.ms >= 0 && k.state !== 'ringing' && k.state !== 'dialing' ? clock(k.ms) : '';
+        return { kind: 'call', center: true, head: '', l1: who || title, l2: who ? title : '', l3: '', foot: dur, footAlign: 'center',
+            c1: COL.text, bar: null, icon: k.state };
+    };
     const tpms = () => {
         // seit 1.9.0 als Bild: das Auto von oben, die Räder grün/orange/rot, der Druck daneben, darunter der Zustand
         const t = i.tyres, sv = i.tyreTarget || {};
@@ -300,6 +319,7 @@ function card(kind, x, coldOil) {
     if (kind === 'temps') return temps();
     if (kind === 'tpms') return tpms();
     if (kind === 'power') return power();
+    if (kind === 'call') return call();
     if (m.title && m.playing) return media();
     if (has(x && x.oil) && x.oil < cold) return temps();
     return trip() || temps() || tpms();
@@ -412,6 +432,34 @@ const FS_TPMS = HEAD.concat([
     '  float g2 = rbox(p, vec2(c.x, c.y + 33.0), vec2(19.0, 6.0), 4.0);',
     '  o = over(o, vec4(u_gl.rgb, clamp(0.5 - min(g1, g2), 0.0, 1.0)));',
     '  o = over(o, vec4(mix(u_bd.rgb, u_bl.rgb, 0.18), clamp(0.5 - rf, 0.0, 1.0)));',
+    '  gl_FragColor = o;',
+    '}']).join('\n');
+
+/* Anruf (seit 1.9.7): runder Knopf (Radius halbe Größe - 9) in u_cc, darin der Hörer in u_hc: ein Bogen über 140° nach
+ * unten links mit Muscheln an beiden Enden, um u_rot gedreht (aufgelegt: liegend), 1,25-fach. u_on: Ring, der mit u_ring
+ * (0..1, im Renderer animiert) vom Knopf nach außen läuft und verblasst */
+const FS_CALL = HEAD.concat([
+    'uniform vec2 u_cs;', 'uniform vec4 u_cc;', 'uniform vec4 u_hc;', 'uniform float u_rot;', 'uniform float u_on;', 'uniform float u_ring;',
+    'vec4 over(vec4 d, vec4 s) { float a = s.a + d.a * (1.0 - s.a); return vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / max(a, 0.0001), a); }',
+    'float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }',
+    'float hand(vec2 p) {',
+    '  vec2 c = vec2(4.0, -4.0), q = p - c;',
+    '  float mid = 2.356, wd = 1.222;',
+    '  float da = abs(mod(atan(q.y, q.x) - mid + 3.14159265, 6.28318531) - 3.14159265);',
+    '  vec2 e0 = c + 14.0 * vec2(cos(mid - wd), sin(mid - wd)), e1 = c + 14.0 * vec2(cos(mid + wd), sin(mid + wd));',
+    '  float d = da <= wd ? abs(length(q) - 14.0) : min(length(p - e0), length(p - e1));',
+    '  d = min(d - 3.0, seg(p, e0, e0 + normalize(c - e0) * 4.0) - 4.4);',
+    '  return min(d, seg(p, e1, e1 + normalize(c - e1) * 4.0) - 4.4);',
+    '}',
+    'void main() {',
+    '  vec2 p = v_uv * u_cs - 0.5 * u_cs;',
+    '  float r = length(p), R = 0.5 * min(u_cs.x, u_cs.y) - 9.0;',
+    '  vec4 o = vec4(0.0);',
+    '  if (u_on > 0.5) o = over(o, vec4(u_cc.rgb, 0.75 * (1.0 - u_ring) * clamp(1.8 - abs(r - (R + 1.0 + 8.0 * u_ring)), 0.0, 1.0)));',
+    '  o = over(o, vec4(u_cc.rgb, u_cc.a * clamp(R + 0.5 - r, 0.0, 1.0)));',
+    '  float cs = cos(u_rot), sn = sin(u_rot);',
+    '  vec2 h = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / 1.25;',
+    '  o = over(o, vec4(u_hc.rgb, u_hc.a * clamp(0.5 - 1.25 * hand(h), 0.0, 1.0)));',
     '  gl_FragColor = o;',
     '}']).join('\n');
 
@@ -555,10 +603,11 @@ function shape(c) {
             cols: { pwL: n1, pwR: n2, pwL0: n1, pwR0: n2, pwLu: u1, pwRu: u2 } };
     }
     if (c && c.center) {
-        // Musik: Cover mittig oben, darunter Titel, Interpret, Restzeit (rechts) und Balken
+        // Musik: Cover mittig oben, darunter Titel, Interpret, Restzeit (rechts) und Balken; Anruf: Knopf, Name, Zustand, Dauer
         const rows = {};
         let cur = 12;
         if (c.cover) { rows.cover = cur; cur += COVER + 6; }
+        if (c.icon) { rows.callIcon = cur; cur += CALL.size + 4; }
         rows.main = cur; cur += PX.main;
         if (c.l2) { rows.sub = cur; cur += PX.sub; }
         if (c.foot) { rows.foot = cur + 2; cur = rows.foot + PX.foot; }
@@ -626,6 +675,7 @@ function layout(o) {
         foot: row(K.h - 52, PX.foot),
         bar: { x: K.x + 18, y: K.y + K.h - 24, w: K.w - 36, h: BAR_H },
         cover: { x: K.x + Math.round((K.w - COVER) / 2), y: K.y + 12, w: COVER, h: COVER },
+        callIcon: { x: K.x + Math.round((K.w - CALL.size) / 2), y: K.y + 12, w: CALL.size, h: CALL.size },
         pwBars: { x: K.x + 18, y: K.y + PWR.top - PWR.m, w: 2 * PWR.col, h: PWR.h + 2 * PWR.m },
         tpCar: { x: K.x + 18 + Math.round((K.w - 36 - TP.w) / 2), y: K.y + 40, w: TP.w, h: TP.h },
         tpFL: { x: K.x + 18, y: K.y, w: TP.val, h: PX.mainSmall }, tpRL: { x: K.x + 18, y: K.y, w: TP.val, h: PX.mainSmall },
@@ -679,6 +729,13 @@ class Widgets {
         effect('accLine', P.accLine, FS_ACCLINE, 2);
         effect('pwBars', P.pwBars, FS_PWR, 2);
         effect('tpCar', P.tpCar, FS_TPMS, 2);
+        effect('callIcon', P.callIcon, FS_CALL, 2);
+        if (this.fx.callIcon) {
+            const r = this.fx.callIcon.ref;
+            cr.uniform(r, 'u_cs', [P.callIcon.w, P.callIcon.h]); cr.uniform(r, 'u_hc', CALL_COL.hand); cr.uniform(r, 'u_cc', CALL_COL.active);
+            cr.uniform(r, 'u_rot', [0]); cr.uniform(r, 'u_on', [0]); cr.uniform(r, 'u_ring', [0]);
+        }
+        this.callKey = null; this.ringAnim = null;
         if (this.fx.tpCar) {
             const r = this.fx.tpCar.ref;
             cr.uniform(r, 'u_tw', [P.tpCar.w, P.tpCar.h]); cr.uniform(r, 'u_bd', TP_COL.body); cr.uniform(r, 'u_bl', TP_COL.line); cr.uniform(r, 'u_gl', TP_COL.glass);
@@ -918,6 +975,7 @@ class Widgets {
             return;
         }
         this._stopMo();
+        this._callIcon(null);
         Object.keys(this.vis).forEach((k) => this._vis(k, false));
         this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null; this.acc = null; this.pw = null;
     }
@@ -1047,18 +1105,19 @@ class Widgets {
             if (o.wBc !== 'off') for (let i = 0; i < n; i++) this._next(x, o);
         }
         const set = o.wRight || 'auto';
-        const c = set === 'off' ? null : (this.pick && card(this.pick, x, o.coldOil)) || card(set, x, o.coldOil);
+        // ein Anruf (seit 1.9.7) vor jeder anderen Karte, auch vor der mit der BC-Taste gewählten
+        const c = set === 'off' ? null : card('call', x, o.coldOil) || (this.pick && card(this.pick, x, o.coldOil)) || card(set, x, o.coldOil);
         this.card = c;
         // neuer Inhalt (andere Karte, neuer Titel, neues Cover): blendet ein; Zahlen, die sich ändern, nicht
-        const key = c ? c.kind + (c.kind === 'media' ? '|' + c.l1 + '|' + (c.cover ? c.cover.id : '') : '') : '';
+        const key = c ? c.kind + (c.kind === 'media' ? '|' + c.l1 + '|' + (c.cover ? c.cover.id : '') : c.kind === 'call' ? '|' + c.icon + '|' + c.l1 : '') : '';
         const swap = !!c && !this.first && this.swapKey !== null && key !== this.swapKey, kIn = !!c && !this.first && !this.vis.plateK;
         this.swapKey = key;
         if (swap && this.anim) CARD.forEach((k) => this._opaSet(k, SWAP_FROM));
         if (c) {
             this._shape(c);
             const mid = c.center ? 'center' : 'left';
-            this._align('main', mid); this._align('sub', mid); this._align('foot', c.center ? 'right' : 'left');
-            this._line('head', c.head); if (c.kind === 'media') this._title(c.l1); else { this._size('main', PX.main); this._line('main', c.l1); } this._line('sub', c.l2); this._line('sub2', c.l3); this._line('foot', c.foot, c.footAlt);
+            this._align('main', mid); this._align('sub', mid); this._align('foot', c.footAlign || (c.center ? 'right' : 'left'));
+            this._line('head', c.head); if (c.kind === 'media' || c.kind === 'call') this._title(c.l1); else { this._size('main', PX.main); this._line('main', c.l1); } this._line('sub', c.l2); this._line('sub2', c.l3); this._line('foot', c.foot, c.footAlt);
             this._color('main', c.c1); this._color('sub', c.c2 || COL.dim); this._color('sub2', c.c3 || COL.dim);
             if (c.cover && this.fx.cover && c.cover.id !== this.coverId && this.cr.pixels(this.fx.cover.ref, null, c.cover.pixels)) this.coverId = c.cover.id;
         }
@@ -1067,6 +1126,8 @@ class Widgets {
         if (pw) this.power(x.torque, x.rpm, true); else this.pw = null;
         if (tp) this._tyres(c.tyres);
         ['tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR'].forEach((k) => this._vis(k, tp));
+        this._callIcon(c && c.kind === 'call' ? c.icon : null);
+        this._vis('callIcon', !!c && c.kind === 'call');
         this._align('head', tp ? 'center' : 'left');
         this._vis('head', !!c && !!c.head); this._vis('main', !!c && !pw && !tp);
         this._vis('sub', !!c && !!c.l2); this._vis('sub2', !!c && !!c.l3); this._vis('foot', !!c && !!c.foot);
@@ -1118,6 +1179,27 @@ class Widgets {
         ks.forEach((k) => this.cr.uniform(fx.ref, 'u_c' + k, TP_COL[t[k].s]));
     }
 
+    /** Knopf des Anrufs: Farbe und Hörer je Zustand (nur bei neuem Zustand); klingelt oder wählt es, läuft der Ring im
+     * Renderer im Kreis (eine Animation von u_ring), sonst steht er (die Animation endet; ohne stop im Client mit einer
+     * einzelnen Stelle ersetzt). st null: kein Anruf */
+    _callIcon(st) {
+        const fx = this.fx.callIcon;
+        if (!fx || st === this.callKey) return;
+        this.callKey = st;
+        const ring = st === 'ringing' || st === 'dialing';
+        if (st) {
+            this.cr.uniform(fx.ref, 'u_cc', CALL_COL[st] || CALL_COL.active);
+            this.cr.uniform(fx.ref, 'u_rot', [st === 'ended' ? CALL.down : 0]);
+            this.cr.uniform(fx.ref, 'u_on', [ring ? 1 : 0]);
+        }
+        if (ring && !this.ringAnim) this.ringAnim = this.cr.animate(fx.ref, { property: 'uniform', name: 'u_ring', keys: [[0, 0], [CALL.ring, 1]], loop: true }) || null;
+        else if (!ring && this.ringAnim) {
+            if (typeof this.cr.stop === 'function') this.cr.stop(fx.ref, this.ringAnim);
+            else this.cr.animate(fx.ref, { property: 'uniform', name: 'u_ring', anim: this.ringAnim, keys: [[0, 0]] });
+            this.ringAnim = null;
+        }
+    }
+
     /** BC-Taste: die nächste Karte mit Inhalt (Reihenfolge ORDER, im Kreis); zeigt die Einstellung dieselbe, gilt wieder
      * die Einstellung (so kommt "Automatisch" im Kreis wieder, ohne eigenen Schritt) */
     _next(x, o) {
@@ -1146,7 +1228,7 @@ class Widgets {
 
     /** Namen der Ebenen (für das Log, wenn der Renderer eine meldet) */
     names() {
-        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accLine: 'Linie Tempomat', accLim: 'LIM', pwL: 'Skala Nm', pwR: 'Skala kW', pwL0: '0 Nm', pwR0: '0 kW', pwLu: 'Einheit Nm', pwRu: 'Einheit kW', pwBars: 'Leistungsbänder', tpCar: 'Auto mit Rädern', tpFL: 'Druck VL', tpFR: 'Druck VR', tpRL: 'Druck HL', tpRR: 'Druck HR' };
+        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accLine: 'Linie Tempomat', accLim: 'LIM', callIcon: 'Telefon', pwL: 'Skala Nm', pwR: 'Skala kW', pwL0: '0 Nm', pwR0: '0 kW', pwLu: 'Einheit Nm', pwRu: 'Einheit kW', pwBars: 'Leistungsbänder', tpCar: 'Auto mit Rädern', tpFL: 'Druck VL', tpFR: 'Druck VR', tpRL: 'Druck HL', tpRR: 'Druck HR' };
         Object.keys(this.el).forEach((k) => { out[this.el[k].ref] = nm[k] || k; });
         Object.keys(this.fx).forEach((k) => { out[this.fx[k].ref] = nm[k] || k; });
         Object.keys(this.fonts || {}).forEach((k) => { out[this.fonts[k].ref] = 'Schrift ' + k; });
@@ -1158,7 +1240,7 @@ class Widgets {
         const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
             acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt } : null, small: this.small,
             power: this.pw && this.vis.pwBars ? { kw: this.pw.k, nm: this.pw.n, peakKw: this.pw.pk, peakNm: this.pw.pn, sent: this.pw.sent } : null,
-            tyres: this.vis.tpCar ? this.tpKey : null };
+            tyres: this.vis.tpCar ? this.tpKey : null, call: this.vis.callIcon ? { icon: this.callKey, ring: !!this.ringAnim } : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
         return out;
     }
@@ -1171,4 +1253,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SIZE_MS, accOn, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, FS_CALL, CALL, CALL_TITLE, CALL_COL, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SIZE_MS, accOn, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

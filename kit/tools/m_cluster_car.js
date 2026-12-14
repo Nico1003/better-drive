@@ -92,10 +92,16 @@ class SimClient extends EventEmitter {
         op({ op: 'uniform', ref, name, v });
     }
     animate(ref, o) {
-        const id = o.anim || this.nextAnim++, L = sim.scene.layers.get(ref), a = { id, name: o.name, keys: o.keys, t0: Date.now() };
+        const id = o.anim || this.nextAnim++, L = sim.scene.layers.get(ref), a = { id, name: o.name, keys: o.keys, t0: Date.now(), loop: !!o.loop };
         if (L && o.property === 'uniform') L.anims[o.name] = a;
         op({ op: 'animate', ref, a });
         return id;
+    }
+    /** wie der Renderer: eine Animation endet (die Uniform bleibt, wo sie gerade ist; seit 1.9.7 für den Ring des Anrufs) */
+    stop(ref, anim) {
+        const L = sim.scene.layers.get(ref);
+        if (L) Object.keys(L.anims).forEach((n) => { if (L.anims[n].id === anim) delete L.anims[n]; });
+        op({ op: 'stop', ref, anim });
     }
     set(ref, o) {
         const L = sim.scene.layers.get(ref);
@@ -224,6 +230,8 @@ const car = {
     media: { on: true, playing: true, i: 0, elapsed: 47, src: 'cp', cover: true },
     // Abstandstempomat (1.8.7): mode 'off' | 'acc' (regelt) | 'pause' (unterbrochen) | 'lim' (Begrenzer); bars 1..4
     acc: { mode: 'off', speed: 120, bars: 3, target: false },
+    // Anruf (seit 1.9.7): 0 keiner, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten; name: Name und Nummer geraten in einer Hülle
+    call: { state: 0, name: false },
 };
 const TRACKS = [
     { title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We\'re Dreaming', total: 243 },
@@ -319,8 +327,30 @@ function pressBc() {
     h({ operationColumnStalks: 0x40 });
     setTimeout(() => h({ operationColumnStalks: 0 }), 150);
 }
+/* Fahrzeug davor (seit 1.9.7, ahead.js): de.bmw.dass.GapVehicleAhead mit den Teilen aus dem Katalog im Auto (QR-Log 1.8.5);
+ * die Werte sind geraten (Einheiten unbekannt, Messung und Art des Fahrzeugs als Zahl), nur damit der Probelauf etwas
+ * protokolliert; "Fahrzeug davor" schaltet dieselbe Taste wie beim Tempomaten (accTarget) */
+let aheadAlive = 0;
+function sendAhead() {
+    const I = 'de.bmw.dass.GapVehicleAhead', t = car.acc.target, gap = t ? Math.round(15 + car.speed * 0.5) : 0;
+    aheadAlive = (aheadAlive + 1) % 15;
+    call(I, 'GapVehicleDrivingAhead', { qualifierFunctionVehicleDrivingAhead: 0, statusMeasurementVehicleDrivingAhead: t ? 1 : 0, gapVehicleDrivingAhead: gap,
+        vehicleTypeVehicleDrivingAhead: t ? 1 : 0, lampStatusVehicleDrivingAhead: 0 });
+    call(I, 'DataFrontVehicle', { cRCDataFrontVehicle: (aheadAlive * 37) % 256, aLIVDataFrontVehicle: aheadAlive, frontVehicleObjectID: t ? 7 : 0,
+        frontVehicleSpeedX: t ? Math.round(car.speed * 10) : 0, frontVehicleSpeedY: 0, frontVehicleGapX: gap * 10, frontVehicleGapY: 0,
+        qualifierEventDataFunctionFrontVehicle: t ? 'EVENT_DATA_AVAILABLE' : 'EVENT_DATA_NOT_AVAILABLE', qualifierExtendedFunctionFrontVehicle: 'NORMAL_OPERATION_MODE' });
+    call(I, 'DataFrontVehicleExtended', { frontVehicleExtendedObjectID: t ? 7 : 0, frontVehicleExtendedObjectType: t ? 'CAR_WITH_OR_WITHOUT_TRAILER' : 'SIGNAL_UNBEFUELLT',
+        frontVehicleExtendedStatusMove: t ? 'MOVING_OBJECT_MOVEMENT_DIRECTION_SAME_AS_EGOVEHICLE' : 'SIGNAL_UNBEFUELLT', frontVehicleExtendedWidth: t ? 18 : 0 });
+}
+/* Anruf (seit 1.9.7): ConnectivityAggregator.aggregatedCallState wie bei Cockpit+ als Zahl; mit "Name" geraten als Hülle
+ * mit Name und Nummer (ob das Auto sie meldet, zeigt erst die telefon-suche im QR-Log) */
+function sendCall() {
+    const I = 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', c = car.call;
+    call(I, 'aggregatedCallState', c.name ? { aggregatedCallState: c.state, callerName: 'Anna Schmidt', phoneNumber: '+49 171 2345678' } : c.state);
+}
 function sendSlow() {
     if (!car.on || !car.dataOk) return;
+    sendAhead();
     call('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: Math.round(car.coolant + 48), temperatureEngineOilDrive: Math.round(car.oil + 48) });
     call('de.bmw.infotainment.KombiIF', 'statusRangeTankStatus', { range: Math.round(car.range), mileageKilometre: Math.round(car.odo) });
     call('de.bmw.infotainment.KombiIF', 'statusBordcomputerAverage', { consumptionAverage1BC1: Math.round(car.consumption * 10), statusUnitOfMeasurementConsumptionBC: 1, speedAverage1BC1: Math.round(car.avgSpeed * 10) });
@@ -434,7 +464,7 @@ function status() {
         car: { speed: car.speed, rpm: car.rpm, gear: car.gear, on: car.on, dataOk: car.dataOk, fes: car.fes, engine: car.engine, drive: car.drive,
             cc: car.cc.map((c) => c.text), blinker: car.blinker, lowBeam: car.lowBeam, highBeam: car.highBeam, belt: car.belt,
             fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption,
-            acc: car.acc },
+            acc: car.acc, call: car.call },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
         media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, src: car.media.src, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
@@ -499,6 +529,8 @@ function action(a) {
         case 'accSpeed': car.acc.speed = Math.max(30, Math.min(210, car.acc.speed + Number(v))); sendAcc(); break;
         case 'accGap': pressAccGap(); break;
         case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
+        case 'call': car.call.state = Number(v) || 0; sendCall(); break;
+        case 'callName': car.call.name = !car.call.name; sendCall(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
         // Warmlauf (seit 1.9.0): Öl ganz kalt (Kaltstart) oder warm
         case 'oilStart': car.oil = 15; car.coolant = 15; break;

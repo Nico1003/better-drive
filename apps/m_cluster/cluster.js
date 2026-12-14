@@ -257,7 +257,7 @@ class Kombi {
         this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
         // Bilder nebenbei rechnen (seit 1.9.6): sliceMs je Scheibe (0: am Stück, wie bis 1.9.5); pre: schon gerechnete
         // Bilder (Schlüssel fieldKey), job: die laufende Rechnung
-        this.sliceMs = o.sliceMs > 0 ? o.sliceMs : 0; this.pre = {}; this.job = null;
+        this.sliceMs = o.sliceMs > 0 ? o.sliceMs : 0; this.pre = {}; this.job = null; this.logoJob = null;
         this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null, pic: null, picOff: 0, feed: '', feedT: null };
         // Statusdatei von Maps on cluster lesen: cb(state) mit "showing", "idle" ...; null, wenn sie fehlt oder unlesbar ist
         this.readFeed = o.readFeed || ((cb) => fs.readFile(WOC_STATUS, 'utf8', (e, s) => {
@@ -452,8 +452,8 @@ class Kombi {
             const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
             if (er && cr.pixels(er, null, em.pixels)) { refs.img.emblem = er; this.names[er] = 'Emblem'; }
             // die Bilder der Startanimation schon jetzt rechnen, solange nichts läuft (einmal je Start der App; im Auto
-            // grob 0,7 s, bis 1.9.4 erst beim Start der Animation, deren Anfang dann fehlte)
-            if (!vis && o.intro !== 'off') this.timer.set(() => this._safe('intro', () => Intro.logoFrames(em)), 0);
+            // grob 0,5 s, bis 1.9.4 erst beim Start der Animation, deren Anfang dann fehlte; seit 1.9.7 in Zeitscheiben)
+            if (!vis && o.intro !== 'off') this._logoSoon(em);
         } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
         // Schaltanzeige gleich unter dem Emblem (eigene kleine Effektebene ohne Texturen; dunkel, bis die Drehzahl steigt)
         if (o.shift !== 'off') {
@@ -859,13 +859,47 @@ class Kombi {
         if (kind === 'logo' && !em) return;
         this._introStop(false);
         // erst die Bilder (beim ersten Mal gerechnet), dann die Uhr: sonst begänne die Animation um die Rechenzeit zu spät
-        const frames = em ? Intro.logoFrames(em) : null;
+        const frames = em ? this._logoNow(em) : null;
         this.intro = { kind, t0: this.clock(), frames, frame: -1, timer: null };
         if (em) this.cr.set(this.refs.img.emblem, { fps: Math.round(1000 / Intro.T.frame) });
         this.log.info('kombi: Startanimation (' + (kind === 'full' ? 'Zeigerausschlag und Logo' : 'Logo') + ')');
         this._introTick();
         this.intro.timer = this.timer.every(() => this._safe('intro', () => this._introTick()), Intro.T.frame);
     }
+    /**
+     * Bilder der Startanimation vorab (seit 1.9.7 wie die Bilder seit 1.9.6): mit sliceMs in Zeitscheiben
+     * (Intro.logoFramesG, je höchstens sliceMs am Stück, dann timer.set(0)), ohne am Stück wie bis 1.9.6.
+     */
+    _logoSoon(em) {
+        this._logoStop();
+        if (!this.sliceMs) { this.logoJob = { em, gen: null, t: this.timer.set(() => { this.logoJob = null; this._safe('intro', () => Intro.logoFrames(em)); }, 0) }; return; }
+        if (Intro.logoReady(em)) return;
+        const job = this.logoJob = { em, gen: Intro.logoFramesG(em), t: null, t0: Date.now(), slices: 0, longest: 0 };
+        const step = () => this._safe('intro', () => {
+            if (this.logoJob !== job) return;
+            const s0 = Date.now();
+            let last = s0, r = { done: false };
+            while (!r.done && last - s0 < this.sliceMs) { r = job.gen.next(); last = Date.now(); }
+            job.slices++; job.longest = Math.max(job.longest, last - s0);
+            if (!r.done) { job.t = this.timer.set(step, 0); return; }
+            this.logoJob = null;
+            this.log.info('kombi: Startanimation vorab gerechnet (' + r.value.length + ' Bilder, ' + (Date.now() - job.t0) + ' ms in ' + job.slices + ' Scheiben, längste ' + job.longest + ' ms)');
+        });
+        job.t = this.timer.set(step, 0);
+    }
+    /** alle Bilder jetzt (Start der Animation): einen laufenden Job zu Ende rechnen (was er hat, bleibt), sonst wie bisher */
+    _logoNow(em) {
+        const job = this.logoJob;
+        if (job && job.gen && job.em === em) {
+            this.timer.clear(job.t); this.logoJob = null;
+            let r;
+            do r = job.gen.next(); while (!r.done);
+            return r.value;
+        }
+        this._logoStop();
+        return Intro.logoFrames(em);
+    }
+    _logoStop() { if (this.logoJob) { this.timer.clear(this.logoJob.t); this.logoJob = null; } }
     /** beenden; restore: Emblem wieder als ruhiges Bild (sonst bleibt ein Zwischenbild stehen) */
     _introStop(restore) {
         const it = this.intro;
@@ -1266,6 +1300,7 @@ class Kombi {
         this._feedTimer(false);
         if (this.cr) { try { this._dropAll(); } catch (e) { /* weg */ } try { this.cr.close(); } catch (e) { /* zu */ } }
         if (this.job) { this.timer.clear(this.job.t); this.job = null; }
+        this._logoStop();
         this.pre = {};
         this.cr = null; this.refs = null; this.ready = false;
     }

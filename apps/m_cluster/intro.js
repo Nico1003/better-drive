@@ -12,6 +12,9 @@
  *                              null, wenn der Zeigerausschlag vorbei ist
  *   logoFrame(e, t)         -> RGBA-Puffer (e.w x e.h) des Emblems zur Zeit t; zum Schluss genau e.pixels
  *   logoFrames(e)           -> alle Bilder des Logos (je T.frame ms), einmal gerechnet
+ *   logoFramesG(e)          dasselbe als Generator (seit 1.9.7): yield alle ROWS Zeilen, Ergebnis als return-Wert (danach
+ *                           wie logoFrames im Speicher); cluster.js rechnet damit in Zeitscheiben
+ *   logoReady(e)            -> die Bilder, wenn schon gerechnet, sonst null
  *
  * Node 8: nur Buffer.
  */
@@ -35,6 +38,13 @@ function sweep(t, live) {
  * von links nach rechts (35 % bis 85 %); nur auf den sichtbaren Teilen des Logos.
  */
 function logoFrame(e, t) {
+    const g = logoFrameG(e, t);
+    let r;
+    do r = g.next(); while (!r.done);
+    return r.value;
+}
+const ROWS = 8;     // so viele Zeilen je Stück (logoFrameG)
+function* logoFrameG(e, t) {
     const u = t / T.logo;
     if (u >= 1) return e.pixels;
     const W = e.w, H = e.h, src = e.pixels, out = Buffer.alloc(W * H * 4);
@@ -43,6 +53,7 @@ function logoFrame(e, t) {
     const sw = clamp((u - 0.35) / 0.5), shineX = -0.35 * W + sw * 1.7 * W, shineOn = u > 0.35 && u < 0.85;
     const at = (x, y, c) => src[(y * W + x) * 4 + c];
     for (let y = 0; y < H; y++) {
+        if (y && y % ROWS === 0) yield;
         for (let x = 0; x < W; x++) {
             // Quelle (bilinear) zum skalierten Bild
             const sx = cx + (x + 0.5 - cx) / s - 0.5, sy = cy + (y + 0.5 - cy) / s - 0.5;
@@ -71,12 +82,19 @@ function logoFrame(e, t) {
 
 let cache = null;
 function logoFrames(e) {
+    const g = logoFramesG(e);
+    let r;
+    do r = g.next(); while (!r.done);
+    return r.value;
+}
+function* logoFramesG(e) {
     if (cache && cache.e === e) return cache.list;
     const list = [];
-    for (let t = 0; t < T.logo; t += T.frame) list.push(logoFrame(e, t));
+    for (let t = 0; t < T.logo; t += T.frame) { list.push(yield* logoFrameG(e, t)); yield; }
     list.push(e.pixels);
     cache = { e, list };
     return list;
 }
+const logoReady = (e) => (cache && cache.e === e ? cache.list : null);
 
-module.exports = { T, sweep, logoFrame, logoFrames };
+module.exports = { T, ROWS, sweep, logoFrame, logoFrameG, logoFrames, logoFramesG, logoReady };
