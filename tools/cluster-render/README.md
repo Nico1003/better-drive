@@ -180,7 +180,9 @@ Every client's layers on a target are drawn in that target's scene.
   shown and the stock HMI's CarPlay turn box (content 0x01000310) is in its
   slot (0x105 or 0x103, found by itself with `guide_slots = auto`), the
   service covers that slot with an empty scene, so the box is hidden while
-  the map shows. A layer on `map` with `guide_hold` 0 keeps the box shown.
+  the map shows. BMW's seat-belt warning takes priority. The hold resumes
+  when the warning clears and the box returns. A layer on `map` with
+  `guide_hold` 0 keeps the box shown.
   A car that needs a fixed slot sets `guide_slots = 0x103` (or any slot) in
   `cluster-render.local.conf`.
 - **Scene ids** come from `scene_ids_allowed`: `map` 0x010004f0, the guide
@@ -248,6 +250,17 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   write the budget cannot cover (on the HUD: while the cluster's writes
   wait, below) goes as packed 4x4 blocks (with `pan_blocks`), the exact
   picture follows when the budget allows, and only the newest frame waits.
+- **Map updates.** A map can ask for smaller uploads with `map_updates` 1.
+  The service keeps at most one waiting shared slot and releases superseded
+  pictures without copying them. It trims exact writes to changed bytes,
+  subdividing small regions along 32-pixel luma and 16-sample chroma
+  boundaries when the savings cover the extra writes. A direct 1088×480
+  map compares each packed update with its destination buffer. When cheaper
+  it sends a table of distinct 4×4 blocks and their indices in that same
+  buffer. This preserves the packed colours and detail. A refused map shader
+  falls back to direct blocks. A whole exact refresh can span several
+  flushes while the packed picture stays visible. At 30 fps the map leaves
+  at least 16 ms between ordinary writes even when a deadline was missed.
 - **Always packed.** A video layer sent with `always_packed` 1 (optional,
   PROTOCOL.md; only to a service whose hello has `always_packed` 1) writes
   every update as packed 4x4 blocks, never the exact atlas, for about a
@@ -286,6 +299,10 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 
 `cluster-render status` and `/run/cluster-render/status.txt` show the cap,
 why it is what it is, and the remembered ceiling.
+`/run/cluster-render/counters.txt` holds the bytes, frames and budget holds
+every layer has written since the start (`upload: bytes=… frames=…
+holds=…`), rewritten each second something is written, for the upload's
+rate a second.
 
 ### Layers
 

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.9.7
+
+Maps on cluster can send just the changed parts of a moving map, share
+repeated colours and details within a frame, and restore the sharp picture
+in stages when bandwidth is tight.
+
+## 0.9.6
+
+On iDrive 7, **Hide BMW's turn box** keeps working after repeated seat-belt
+warnings. BMW's warning display still takes priority.
+
+The renderer reports an invalid upload cap, floor or step at startup so a
+typo cannot silently disable the upload limit. An explicit cap of 0 still
+means no limit.
+
+## 0.9.5
+
+`/run/cluster-render/counters.txt` holds what the layers have uploaded since
+the start, so Maps on cluster's Save logs can show the upload of each
+second.
+
 ## 0.9.4
 
 On iDrive 7, the cluster map no longer stays black after a head-unit restart: when BMW's navigation map fails to load into the map area, which makes the cluster hide that area, the map is mapped again and shows.
