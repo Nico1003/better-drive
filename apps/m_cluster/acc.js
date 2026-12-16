@@ -11,7 +11,9 @@
  *                                            SIGNAL_UNBEFUELLT)
  *   displayXCC                               56 ACC an, 48 kurz vor dem Ausschalten (zugleich displayRequestSpeed 6:
  *                                            unterbrochen, Wunschtempo grau), 60 einmal in Fahrt, 2104 (= 2048 + 56) beim
- *                                            Setzen/Wiederaufnehmen, 0 aus. Als Bits gelesen: 8 = aktiv (fehlt bei 48)
+ *                                            Setzen/Wiederaufnehmen, 0 aus. Als Bits gelesen: 8 = aktiv (fehlt bei 48);
+ *                                            4 = Fahrzeug davor, vermutlich (QR-Log 16.12.2026: 60 und 2108, solange ahead.js
+ *                                            eins maß): zählt seit 1.9.8 als target
  *   displayGapChoice                         die Abstandsstufe mal 2: 2, 4, 6, 8 = 1..4 Striche (seit 1.9.4). Je Tastendruck
  *                                            kommt erst kurz der Wert + 1 (QR-Log 1.9.3, 11.12.2026: 4, 3, 2, 3, 2, 5, 4, 7,
  *                                            6, 5, 4, ...; 1.8.6: 6, 5, 4, 7, 6), auf 2 änderte ein Druck nichts (das Ende).
@@ -26,8 +28,9 @@
  *                                            nächsten Zehner 88 -> 90 (2565), zurück auf 80 = 5 (2565 - 10 * 256, über 4096
  *                                            hinaus). 1.8.7 bis 1.9.3 lasen den Wert als km/h: meist keine Zahl, 5 und 7
  *                                            als 5 und 7 km/h. Seit 1.9.1 auch als Struktur mit einer Zahl darin
- *   displayGapInformation                    immer KEINE_ANZEIGE_DER_AI (kein Fahrzeug davor erkannt, oder das Signal meint
- *                                            etwas anderes): jeder andere Wert gilt als "Fahrzeug davor" (Auto grün)
+ *   displayGapInformation                    immer KEINE_ANZEIGE_DER_AI, auch hinter einem Auto (QR-Log 16.12.2026): es meint
+ *                                            etwas anderes; jeder andere Wert gilt weiter auch als "Fahrzeug davor"
+ * Ob ein Fahrzeug davor ist und wie weit weg, sagt seit 1.9.8 ahead.js; target zählt nur, wenn dort nichts kommt.
  *   displaySLD, displayHDC, statusISA2,      Begrenzer (8 im Begrenzerbetrieb), Bergabfahrhilfe, Tempolimit-Assistent
  *   displayGapChoiceMode                     (ISA_AKTIV_MANUELL mit Begrenzer), Modus der Abstandswahl (SIGNAL_UNBEFUELLT)
  *   cRC…, alive…, cHL…                       Prüfsumme und Zähler (ändern sich mit jeder Meldung, fürs Log weggelassen)
@@ -57,6 +60,7 @@ const SHORT = [
     ['displayGapChoiceMode', 'gapMode'], ['displayHDC', 'hdc'],
 ];
 const XCC_ACTIVE = 8;               // Bit in displayXCC: ACC regelt (fehlt beim Unterbrechen)
+const XCC_TARGET = 4;               // Bit in displayXCC: Fahrzeug erfasst (vermutlich)
 const REQ_GREY = 6;                 // displayRequestSpeed: Wunschtempo grau (unterbrochen)
 const SPEED_MIN = 5, SPEED_MAX = 250;
 const SPEED_RAW = 0xFFF;            // valueRequestSpeed: 12 Bit, die km/h mit vertauschten Hälften (siehe oben)
@@ -116,7 +120,7 @@ function decode(v) {
         if (!xcc) return null;
         const bars = barsOf(v.displayGapChoice);
         const ai = String(v.displayGapInformation || '');
-        return { mode: 'acc', active: (xcc & XCC_ACTIVE) !== 0 && req !== REQ_GREY, speed, bars, target: !!ai && !NO_TARGET.test(ai) };
+        return { mode: 'acc', active: (xcc & XCC_ACTIVE) !== 0 && req !== REQ_GREY, speed, bars, target: (xcc & XCC_TARGET) !== 0 || (!!ai && !NO_TARGET.test(ai)) };
     }
     if (ldm === 'SLD_AKTIV') return { mode: 'lim', active: req !== REQ_GREY, speed, bars: 0, target: false };
     return null;

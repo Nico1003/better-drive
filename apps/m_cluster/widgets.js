@@ -17,7 +17,8 @@
  *   - seit 1.8.7 der Abstandstempomat (acc.js), seit 1.9.1 wie in BMWs Anzeige (Foto aus dem Auto): über dem
  *     Digitaltempo das Auto davor von hinten (silbern, mit Rückleuchten und Schatten), darunter ein dunkelgrüner Teppich
  *     in Perspektive mit so vielen hellgrünen Streifen, wie die Abstandsstufe sagt (1 bis 4; der Teppich wächst von
- *     unten, an der Linie, nach oben, das Auto steht immer gleich darüber); darunter
+ *     unten, an der Linie, nach oben). Das Auto seit 1.9.8 nur, wenn eins erfasst ist, näher oder weiter weg nach
+ *     seinem Abstand (follow, ahead.js); darunter
  *     eine helle Linie über dem Tempo. Das Wunschtempo steht wie bei BMW am Tacho neben dem grünen Strich (cluster.js,
  *     seit 1.9.1; vorher grün neben dem Auto). Unterbrochen alles grau, beim Begrenzer "LIM". Das Auto bleibt links von
  *     Wazes oberem Streifen. Einstellung acc.
@@ -52,6 +53,8 @@ const COVER = require('./cover').SIDE;
 
 const SPEED_MS = 100;
 const TICK_MS = 500;
+const CAR_TAU = 350;         // das Auto davor folgt seinem Abstand mit dieser Trägheit (ms, seit 1.9.8)
+const CAR_IN_MS = 250, CAR_OUT_MS = 400;   // es erscheint, es geht
 const STEP_MS = 33;          // Zwischenschritte der Übergänge (30 je Sekunde)
 const SHOW_MS = 320;         // Anzeigen erscheinen
 const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
@@ -468,15 +471,19 @@ const FS_CALL = HEAD.concat([
  * schrägem Glanz, dritte Bremsleuchte, Rückleuchten in L-Form mit leuchtender Linie und rotem Schein, Kennzeichen,
  * Reflektoren, Diffusor mit zwei Endrohren, Räder, Schatten), darunter ein dunkler Teppich in Perspektive mit hellem
  * Rand und so vielen hellen Streifen, wie die Abstandsstufe sagt (zu uns hin größer); der Teppich ist so lang wie die
- * Streifen und wächst von unten nach oben: unten (zu uns) steht er fest, mit jeder Stufe kommt oben ein Streifen dazu,
- * und das Auto steht immer gleich über ihm (weniger Abstand: das Auto näher). Bis zum Nachbessern von 1.9.1 wuchs er
- * vom Auto nach unten. Seit 1.9.2 darf u_bars dazwischen liegen (die App lässt es beim Wechsel der Stufe gleiten): der
- * obere Rand und das Auto folgen stufenlos, die Streifen zeigen sich nur im Teppich (der nächste schiebt sich herein). Dahinter ein weicher dunkler Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in
- * eigenen Koordinaten 1,2-fach.
+ * Streifen und wächst von unten nach oben: unten (zu uns) steht er fest, mit jeder Stufe kommt oben ein Streifen dazu.
+ * Seit 1.9.2 darf u_bars dazwischen liegen (die App lässt es beim Wechsel der Stufe gleiten): der obere Rand folgt
+ * stufenlos, die Streifen zeigen sich nur im Teppich (der nächste schiebt sich herein). Dahinter ein weicher dunkler
+ * Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in eigenen Koordinaten 1,2-fach.
+ * Das Auto steht seit 1.9.8 an seinem eigenen Platz u_car (bis dahin immer gleich über dem Teppich): 1..4 direkt über dem
+ * Teppich dieser Stufe, also genau im gewählten Abstand; näher rückt es nach unten über die Streifen und wird mit dem
+ * Teppich größer (höchstens 1,45-fach, der Platz reicht nicht weiter), über 4 wird es kleiner (5 - u_car) und steht höher.
+ * carPose rechnet dasselbe für die Prüfungen.
+ *   u_car   Platz des Autos 0..5 (ahead.placeOf)
  *   u_bars  0..4 Streifen (auch Zwischenwerte)   u_bc  Farbe der Streifen    u_pc  Farbe des Teppichs
  *   u_cc    Farbe des Autos     u_cf  Deckkraft des Autos   u_bg  Deckkraft des Grunds (0: Platten aus) */
 const FS_ACC = HEAD.concat([
-    'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_pc;', 'uniform vec4 u_cc;', 'uniform float u_cf;', 'uniform float u_bg;',
+    'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_pc;', 'uniform vec4 u_cc;', 'uniform float u_cf;', 'uniform float u_bg;', 'uniform float u_car;',
     'float rbox(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + vec2(r); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
     'vec4 over(vec4 d, vec4 s) { float a = s.a + d.a * (1.0 - s.a); return vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / max(a, 0.0001), a); }',
     'float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }',
@@ -494,9 +501,8 @@ const FS_ACC = HEAD.concat([
     '  vec2 e = (p - vec2(60.0, 54.0)) / vec2(60.0, 52.0);',
     '  vec4 o = vec4(0.0, 0.0, 0.0, u_bg * clamp(1.0 - dot(e, e), 0.0, 1.0));',
     '  float n = clamp(u_bars, 0.0, 4.0);',
-    // das Auto rückt mit dem oberen Ende des Teppichs nach unten (ohne Stufe bleibt es oben); k0 ist der oberste Platz,
-    // auch dazwischen (beim Gleiten)
-    '  float k0 = 4.0 - n, dy = n > 0.01 ? barTop(k0) - barTop(0.0) : 0.0;',
+    // k0 ist der oberste Platz, auch dazwischen (beim Gleiten)
+    '  float k0 = 4.0 - n;',
     '  if (n > 0.01) {',
     '    float top = barTop(k0) - 2.0, bot = barTop(3.0) + barH(3.0) + 3.0;',
     '    float dp = max(max(top - p.y, p.y - bot), (cx - padW(p.y)) * 0.91);',
@@ -515,39 +521,43 @@ const FS_ACC = HEAD.concat([
     '    }',
     '  }',
     '  if (u_cf > 0.0) {',
-    '    p = vec2(60.0, 27.0) + (p - vec2(60.0, 26.0 + dy)) / 1.2; cx = abs(p.x - 60.0);',
+    // unterer Rand der Räder yb und Größe sc nach dem Platz; m: Bildpunkte je Einheit des Autos (für weiche Kanten)
+    '    float yb = barTop(4.0 - min(u_car, 4.0)) - 3.6, sc = min((36.0 + (yb - 51.0) * 0.45) / 35.28, 1.45);',
+    '    if (u_car > 4.0) { sc = 5.0 - u_car; yb = 3.4 + 46.0 * sc; }',
+    '    float m = 1.2 * sc;',
+    '    p = vec2(60.0, 46.5) + (p - vec2(60.0, yb)) / m; cx = abs(p.x - 60.0);',
     '    float a = u_cf * u_cc.a;',
     '    vec2 sw = (p - vec2(60.0, 46.0)) / vec2(37.0, 4.5);',
     '    o = over(o, vec4(0.0, 0.0, 0.0, 0.6 * u_cf * clamp(1.0 - dot(sw, sw), 0.0, 1.0)));',
-    '    float wh = rbox(vec2(cx, p.y), vec2(23.5, 41.5), vec2(5.4, 5.0), 2.0) * 1.2;',
+    '    float wh = rbox(vec2(cx, p.y), vec2(23.5, 41.5), vec2(5.4, 5.0), 2.0) * m;',
     '    o = over(o, vec4(vec3(0.04 + 0.06 * clamp((p.y - 40.0) / 6.0, 0.0, 1.0)), a * cov(wh)));',
     // Aufbau: Stoßfänger, Heck, Kabine, Spiegel; Silber oben hell, unten und seitlich dunkler, Glanz an der Schulter
     '    float body = min(min(rbox(p, vec2(60.0, 35.0), vec2(30.0, 7.0), 4.5), rbox(p, vec2(60.0, 25.5), vec2(29.0, 5.5), 4.0)),',
-    '                     min(trap(p, 7.0, 21.5, 15.5), rbox(vec2(cx, p.y), vec2(25.6, 16.8), vec2(3.8, 1.9), 1.2))) * 1.2;',
+    '                     min(trap(p, 7.0, 21.5, 15.5), rbox(vec2(cx, p.y), vec2(25.6, 16.8), vec2(3.8, 1.9), 1.2))) * m;',
     '    float g = clamp((p.y - 7.0) / 38.0, 0.0, 1.0), h1 = (p.y - 22.6) / 1.1, h2 = (p.y - 30.4) / 0.9;',
     '    float lum = mix(1.12, 0.6, g) * (1.0 - 0.3 * smoothstep(17.0, 30.0, cx)) + 0.28 * exp(-h1 * h1) + 0.12 * exp(-h2 * h2);',
     '    o = over(o, vec4(clamp(u_cc.rgb * lum, 0.0, 1.0), a * cov(body)));',
-    '    o = over(o, vec4(clamp(u_cc.rgb * 1.24, 0.0, 1.0), a * cov(trap(p, 7.0, 10.2, 14.5) * 1.2)));',
-    '    float win = trap(p, 10.6, 20.6, 13.5) * 1.2;',
+    '    o = over(o, vec4(clamp(u_cc.rgb * 1.24, 0.0, 1.0), a * cov(trap(p, 7.0, 10.2, 14.5) * m)));',
+    '    float win = trap(p, 10.6, 20.6, 13.5) * m;',
     '    vec3 glass = mix(vec3(0.32, 0.36, 0.42), vec3(0.04, 0.05, 0.07), smoothstep(10.6, 15.5, p.y));',
     '    glass += 0.1 * clamp(1.0 - abs((p.x - 60.0) * 0.6 + (p.y - 15.0) + 4.0) / 1.4, 0.0, 1.0);',
     '    o = over(o, vec4(glass, a * cov(win)));',
-    '    o = over(o, vec4(0.75, 0.06, 0.05, a * cov(rbox(p, vec2(60.0, 11.5), vec2(5.0, 0.5), 0.4) * 1.2)));',
-    '    o = over(o, vec4(clamp(u_cc.rgb * 1.35, 0.0, 1.0), 0.8 * a * cov(max(abs(p.y - 21.7) - 0.4, cx - 21.0) * 1.2)));',
+    '    o = over(o, vec4(0.75, 0.06, 0.05, a * cov(rbox(p, vec2(60.0, 11.5), vec2(5.0, 0.5), 0.4) * m)));',
+    '    o = over(o, vec4(clamp(u_cc.rgb * 1.35, 0.0, 1.0), 0.8 * a * cov(max(abs(p.y - 21.7) - 0.4, cx - 21.0) * m)));',
     // Rückleuchten in L-Form: dunkles Rot, eine leuchtende Linie, roter Schein
     '    float tl = min(rbox(vec2(cx, p.y), vec2(21.0, 25.0), vec2(8.0, 1.9), 1.0), rbox(vec2(cx, p.y), vec2(27.0, 27.2), vec2(2.4, 3.6), 1.2));',
     '    float dl = min(max(abs(p.y - 25.0), max(14.0 - cx, cx - 27.5)), max(abs(cx - 27.3), max(25.0 - p.y, p.y - 30.0)));',
-    '    o = over(o, vec4(1.0, 0.1, 0.06, 0.28 * a * exp(-max(tl, 0.0) / 1.6) * (1.0 - cov(tl * 1.2))));',
-    '    o = over(o, vec4(mix(vec3(0.5, 0.02, 0.02), vec3(1.0, 0.38, 0.3), exp(-dl * dl * 2.0)), a * cov(tl * 1.2)));',
-    '    o = over(o, vec4(0.2, 0.21, 0.23, 0.7 * a * cov(max(abs(p.y - 29.7) - 0.3, cx - 26.0) * 1.2)));',
+    '    o = over(o, vec4(1.0, 0.1, 0.06, 0.28 * a * exp(-max(tl, 0.0) / 1.6) * (1.0 - cov(tl * m))));',
+    '    o = over(o, vec4(mix(vec3(0.5, 0.02, 0.02), vec3(1.0, 0.38, 0.3), exp(-dl * dl * 2.0)), a * cov(tl * m)));',
+    '    o = over(o, vec4(0.2, 0.21, 0.23, 0.7 * a * cov(max(abs(p.y - 29.7) - 0.3, cx - 26.0) * m)));',
     // Kennzeichen mit dunklem Rand, Reflektoren, Diffusor, Endrohre
-    '    o = over(o, vec4(0.14, 0.15, 0.17, a * cov(rbox(p, vec2(60.0, 34.6), vec2(9.2, 3.3), 0.9) * 1.2)));',
-    '    o = over(o, vec4(0.92, 0.93, 0.94, a * cov(rbox(p, vec2(60.0, 34.6), vec2(8.6, 2.8), 0.6) * 1.2)));',
-    '    o = over(o, vec4(0.6, 0.05, 0.04, a * cov(rbox(vec2(cx, p.y), vec2(25.5, 37.8), vec2(2.2, 0.6), 0.5) * 1.2)));',
-    '    o = over(o, vec4(0.11, 0.12, 0.13, a * cov(rbox(p, vec2(60.0, 40.4), vec2(23.0, 1.9), 0.9) * 1.2)));',
-    '    float ex = rbox(vec2(cx, p.y), vec2(17.0, 40.6), vec2(2.6, 1.2), 1.1) * 1.2;',
+    '    o = over(o, vec4(0.14, 0.15, 0.17, a * cov(rbox(p, vec2(60.0, 34.6), vec2(9.2, 3.3), 0.9) * m)));',
+    '    o = over(o, vec4(0.92, 0.93, 0.94, a * cov(rbox(p, vec2(60.0, 34.6), vec2(8.6, 2.8), 0.6) * m)));',
+    '    o = over(o, vec4(0.6, 0.05, 0.04, a * cov(rbox(vec2(cx, p.y), vec2(25.5, 37.8), vec2(2.2, 0.6), 0.5) * m)));',
+    '    o = over(o, vec4(0.11, 0.12, 0.13, a * cov(rbox(p, vec2(60.0, 40.4), vec2(23.0, 1.9), 0.9) * m)));',
+    '    float ex = rbox(vec2(cx, p.y), vec2(17.0, 40.6), vec2(2.6, 1.2), 1.1) * m;',
     '    o = over(o, vec4(0.62, 0.63, 0.65, a * cov(ex)));',
-    '    o = over(o, vec4(0.03, 0.03, 0.04, a * cov(ex + 0.9)));',
+    '    o = over(o, vec4(0.03, 0.03, 0.04, a * cov(ex + 0.75 * m)));',
     '  }',
     '  gl_FragColor = o;',
     '}']).join('\n');
@@ -563,6 +573,12 @@ const FS_ACCLINE = HEAD.concat([
     '  gl_FragColor = vec4(u_lc.rgb, u_lc.a * a);',
     '}']).join('\n');
 
+/** Platz des Autos -> { yb, sc }: unterer Rand der Räder (Maß ACC_DRAW) und Größe, wie in FS_ACC */
+function carPose(q) {
+    if (q > 4) return { yb: 3.4 + 46 * (5 - q), sc: 5 - q };
+    const i = 4 - q, yb = 53 + i * (10.5 + 0.5 * i) - 3.6;
+    return { yb, sc: Math.min((36 + (yb - 51) * 0.45) / 35.28, 1.45) };
+}
 /** Breite von n Ziffern in px Zeilenhöhe (Standard PX.speed; die breiteste Ziffer, damit die Platte beim Zählen nicht
  * wackelt) */
 function digitsW(n, px) {
@@ -694,6 +710,7 @@ class Widgets {
     constructor(cr, target, o, log, clock, timer) {
         this.cr = cr; this.target = target; this.log = log; this.clock = clock || Date.now; this.timer = timer || null;
         this.mo = {}; this.moT = null; this.opa = {}; this.swapKey = null; this.first = false;
+        this.carQ = null; this.carAt = 0; this.carF = 0;   // Auto davor: Platz (Ziel; null: keins), gezeigter Platz, Deckkraft
         this.bars = 0; this.barsAt = 0;   // Stufe des Teppichs (Ziel) und was gerade gezeigt wird (beim Gleiten dazwischen)
         this.small = false;               // Tempo klein unter dem Tempomaten (sonst groß an BMWs Stelle)
         this.refs = []; this.el = {}; this.fx = {}; this.vis = {}; this.txt = {}; this.raw = {};
@@ -742,7 +759,7 @@ class Widgets {
             ['u_cfl', 'u_cfr', 'u_crl', 'u_crr'].forEach((u) => cr.uniform(r, u, TP_COL.none));
         }
         if (this.fx.pwBars) { const r = this.fx.pwBars.ref; cr.uniform(r, 'u_pwh', [P.pwBars.w, P.pwBars.h]); cr.uniform(r, 'u_lo', PWR_COL.lo); cr.uniform(r, 'u_hi', PWR_COL.hi); cr.uniform(r, 'u_tr', PWR_COL.track); cr.uniform(r, 'u_pk', PWR_COL.peak); cr.uniform(r, 'u_ol', PWR_COL.line); cr.uniform(r, 'u_lv', [0, 0, 0, 0]); }
-        if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.bar); cr.uniform(r, 'u_pc', ACC_COL.pad); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [1]); }
+        if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.bar); cr.uniform(r, 'u_pc', ACC_COL.pad); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [0]); cr.uniform(r, 'u_car', [4]); }
         if (this.fx.accLine) { cr.uniform(this.fx.accLine.ref, 'u_lwh', [P.accLine.w, P.accLine.h]); cr.uniform(this.fx.accLine.ref, 'u_lc', ACC_COL.line); }
         const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
         if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
@@ -943,8 +960,19 @@ class Widgets {
         const now = this.clock();
         let left = 0;
         Object.keys(this.mo).forEach((k) => {
-            const m = this.mo[k], t = Math.min(1, Math.max(0, (now - m.at) / m.ms)), e = ease(t);
-            if (m.kind === 'o') this._opaSet(m.name, t >= 1 ? 1 : m.a + (m.b - m.a) * e);
+            const m = this.mo[k];
+            if (m.kind === 'q') {
+                // das Auto folgt seinem Platz: je Schritt ein Teil des Wegs (das Ziel ändert sich laufend, ohne Ruck)
+                const go = (m.b - m.v) * (1 - Math.exp(-Math.max(0, now - m.at) / CAR_TAU));
+                m.v += go; m.at = now;
+                const end = Math.abs(m.b - m.v) < 0.01;
+                this._carSet(end ? m.b : m.v);
+                if (end) delete this.mo[k]; else left++;
+                return;
+            }
+            const t = Math.min(1, Math.max(0, (now - m.at) / m.ms)), e = ease(t);
+            if (m.kind === 'f') this._carFade(m.a + (m.b - m.a) * e);
+            else if (m.kind === 'o') this._opaSet(m.name, t >= 1 ? 1 : m.a + (m.b - m.a) * e);
             else if (m.kind === 'u') this._barsSet(t >= 1 ? m.b : m.a + (m.b - m.a) * e);
             else {
                 const q = t >= 1 ? m.b : { x: m.a.x + (m.b.x - m.a.x) * e, y: m.a.y + (m.b.y - m.a.y) * e, w: m.a.w + (m.b.w - m.a.w) * e, h: m.a.h + (m.b.h - m.a.h) * e };
@@ -957,7 +985,7 @@ class Widgets {
     /** alle Übergänge an ihr Ende (Platten auf ihr Ziel; die Deckkraft setzt das nächste Einblenden neu) */
     _stopMo() {
         if (this.moT) { this.timer.stop(this.moT); this.moT = null; }
-        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); else if (m.kind === 't') this._trect(m.name, m.b); else if (m.kind === 'u') this._barsSet(m.b); });
+        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); else if (m.kind === 't') this._trect(m.name, m.b); else if (m.kind === 'u') this._barsSet(m.b); else if (m.kind === 'q') this._carSet(m.b); else if (m.kind === 'f') this._carFade(m.b); });
         this.mo = {};
     }
 
@@ -998,7 +1026,7 @@ class Widgets {
     }
     /**
      * Abstandstempomat über dem Digitaltempo (a: acc.decode, null = nichts): Auto mit Teppich und Streifen bzw. "LIM"
-     * und die Linie; Farben nur bei Änderung. Erscheint weich, geht sofort. Das Wunschtempo zeigt seit 1.9.1 der Tacho.
+     * und die Linie; Farben nur bei Änderung. Das Auto nur mit a.car (seinem Platz, ahead.js), sonst der Teppich allein. Erscheint weich, geht sofort. Das Wunschtempo zeigt seit 1.9.1 der Tacho.
      */
     _acc(a) {
         const on = accOn(a);
@@ -1006,7 +1034,7 @@ class Widgets {
         if (fade) parts.forEach((k) => this._opaSet(k, 0));
         if (on) {
             const lim = a.mode === 'lim';
-            const key = [a.mode, a.active, a.speed, a.bars, a.target].join('/');
+            const key = [a.mode, a.active, a.speed, a.bars].join('/');
             if (!this.acc || this.acc.key !== key) {
                 const fx = this.fx.accIcon;
                 if (fx && !lim) {
@@ -1020,9 +1048,11 @@ class Widgets {
                 this.acc = { key, mode: a.mode };
             }
             this._vis('accIcon', !lim); this._vis('accLine', true); this._vis('accLim', lim);
+            this.follow(lim ? null : a.car);
         } else {
             this.acc = null;
             parts.forEach((k) => this._vis(k, false));
+            this.follow(null);
         }
         // gleitet das Tempo gerade klein, kommt der Tempomat erst, wenn es fast dort ist (sonst läge er kurz über den Ziffern)
         if (fade) this._fadeIn(parts, 0, SHOW_MS, this.mo['t:speed'] ? ACC_WAIT * SIZE_MS : 0);
@@ -1044,6 +1074,36 @@ class Widgets {
         v = Math.round(v * 1000) / 1000;
         this.barsAt = v;
         if (fx) this.cr.uniform(fx.ref, 'u_bars', [v]);
+    }
+    /** Auto davor (seit 1.9.8): q sein Platz (ahead.placeOf), null = keins. Es erscheint an seinem Platz und blendet weich
+     * ein und aus; dazwischen folgt es dem Abstand mit CAR_TAU. Ohne Übergänge oder verborgen sofort */
+    follow(q) {
+        if (!this.fx.accIcon || (q !== null && (!this.acc || this.acc.mode !== 'acc'))) return;
+        q = typeof q === 'number' && isFinite(q) ? Math.max(0, Math.min(5, q)) : null;
+        const soft = this.anim && this.vis.accIcon && !this.first, was = this.carQ;
+        this.carQ = q;
+        if (q !== null) {
+            const m = this.mo['q:car'];
+            if (m) m.b = q;
+            else if (!soft || (was === null && this.carF === 0)) this._carSet(q);
+            else if (Math.abs(q - this.carAt) >= 0.02) this.mo['q:car'] = { kind: 'q', name: 'accIcon', v: this.carAt, b: q, at: this.clock() };
+        }
+        const f = q === null ? 0 : 1;
+        if (!soft) { delete this.mo['f:car']; delete this.mo['q:car']; if (q !== null) this._carSet(q); this._carFade(f); }
+        else if ((was === null) !== (q === null)) this.mo['f:car'] = { kind: 'f', name: 'accIcon', a: this.carF, b: f, at: this.clock(), ms: f ? CAR_IN_MS : CAR_OUT_MS };
+        this._go();
+    }
+    _carSet(v) {
+        v = Math.round(v * 100) / 100;
+        if (v === this.carAt) return;
+        this.carAt = v;
+        this.cr.uniform(this.fx.accIcon.ref, 'u_car', [v]);
+    }
+    _carFade(v) {
+        v = Math.round(v * 50) / 50;
+        if (v === this.carF) return;
+        this.carF = v;
+        this.cr.uniform(this.fx.accIcon.ref, 'u_cf', [v]);
     }
     /** Platte des Tempos auf die Zahl der Ziffern (nur beim Wechsel 9 <-> 10 <-> 100 km/h) */
     _plateS(n) {
@@ -1238,7 +1298,7 @@ class Widgets {
     /** für Simulator und Tests: was zu sehen ist */
     state() {
         const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
-            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt } : null, small: this.small,
+            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt, car: this.carF > 0 ? this.carAt : null } : null, small: this.small,
             power: this.pw && this.vis.pwBars ? { kw: this.pw.k, nm: this.pw.n, peakKw: this.pw.pk, peakNm: this.pw.pn, sent: this.pw.sent } : null,
             tyres: this.vis.tpCar ? this.tpKey : null, call: this.vis.callIcon ? { icon: this.callKey, ring: !!this.ringAnim } : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
@@ -1253,4 +1313,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, FS_CALL, CALL, CALL_TITLE, CALL_COL, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SIZE_MS, accOn, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, carPose, CAR_TAU, CAR_IN_MS, CAR_OUT_MS, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, FS_CALL, CALL, CALL_TITLE, CALL_COL, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SIZE_MS, accOn, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

@@ -234,7 +234,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.7 |
+| M Kombi (App) | 1.9.8 |
 | Cluster-Renderer (M Kombi) | 0.9.1004 |
 | Maps on cluster (M Kombi) | 0.16.1003 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -258,6 +258,16 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.8:** Die Karte endet in BMWs Anzeige oben jetzt wirklich gerade. Auf den Fotos aus dem Auto war zu sehen,
+warum die Kante trotz 1.9.7 fleckig aussah: BMWs graue Seitenflächen enden genau dort, wo die Karte noch halb
+durchsichtig war, und ihre Kante schien durch. Die Karte blendet oben jetzt kürzer ein und läuft gerade bis an diese
+Flächen; BMWs Ziffern bleiben frei. Die M-Anzeige bleibt, wie sie war. Die Anrufkarte nimmt Name und Nummer jetzt aus
+BMWs Telefonschnittstelle, die das QR-Log gezeigt hat; im Protokoll steht nur, dass es sie gibt, nie wer anruft. Beim
+Abstandstempomaten erscheint das Auto über dem Digitaltempo jetzt nur, wenn wirklich eins vor dir erkannt ist, und es
+steht nach seinem Abstand näher oder weiter weg: im eingestellten Abstand genau am Ende der grünen Streifen. Ohne Auto
+bleiben nur die Streifen. Die Abstände der Stufen 1, 2 und 4 sind geschätzt. Die Suche im Katalog läuft nicht mehr, das
+QR-Log hat wieder Platz für das Wichtige. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.7:** Wir lernen, wann ein Fahrzeug davor ist. BMW zeigt beim Abstandstempomaten ein Auto vor dem eigenen,
 sobald er jemanden erfasst hat. Das Signal, das wir dafür lesen, stand bisher in jedem Log auf „keine Anzeige“. Die App

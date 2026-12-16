@@ -33,11 +33,15 @@
  *                                        Bordcomputer zurück, das zählt nicht); nicht, solange die Taste des
  *                                        Fernlichtassistenten gedrückt ist (statusPushButtonMainBeamAssistant)
  *   ConnectivityAggregator.aggregatedCallState (seit 1.9.7)   Anruf über das Handy: 0 keiner, 1 klingelt, 2 Gespräch,
- *                                        3 wählt, 4 gehalten (so nimmt es auch Cockpit+; im Auto ungeprüft, ebenso ob
- *                                        als Zahl, als Name wie "INCOMING" oder in einer Hülle). Name und Nummer des
- *                                        Anrufers kennt die App nur, falls die Hülle sie trägt (callOf sucht danach);
- *                                        die Dauer zählt sie selbst ab dem Gespräch. Klingelt oder wählt es länger als
- *                                        CALL_STALE_MS, gilt der Anruf als vorbei (eine verlorene Meldung)
+ *                                        3 wählt, 4 gehalten (so nimmt es auch Cockpit+); im Auto kommt der Zustand als
+ *                                        Name, ohne Anruf "DISCONNECTED" (QR-Log 16.12.2026; die anderen Namen sind noch
+ *                                        ungesehen, CALL_NAME). Die Dauer zählt die App selbst ab dem Gespräch. Klingelt
+ *                                        oder wählt es länger als CALL_STALE_MS, gilt der Anruf als vorbei (eine verlorene
+ *                                        Meldung)
+ *   VoiceCall.name / number (seit 1.9.8, Instanzen Call1..Call3; im Katalog bis Call9)   Name und Nummer des Anrufers,
+ *                                        gefunden mit der telefon-suche (QR-Log 16.12.2026), mit Anruf im Auto ungeprüft.
+ *                                        Es gilt die zuletzt gemeldete Instanz; ändert sich während des Anrufs etwas,
+ *                                        gilt das Neue. Ins Protokoll kommt nur, dass es sie gibt, nie der Name selbst
  * Spielt Musik? CarPlay meldet es; sonst: die Spielzeit läuft weiter (in den letzten PLAY_MS).
  * Eilige Änderungen (ein Druck auf die BC-Taste, ein neues Cover) meldet onUrgent(), damit die Karte nicht erst auf
  * ihren Takt wartet.
@@ -52,7 +56,9 @@ const IF = {
     cp: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
     light: 'de.bmw.body.Light',
     tel: 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator',
+    voice: 'de.bmw.infotainment.connectivity.telephony.VoiceCall',
 };
+const VOICES = ['Call1', 'Call2', 'Call3'];   // Instanzen von VoiceCall (ein Anruf, ein wartender, Reserve)
 const { Cover } = require('./cover');
 
 const PLAY_MS = 4000;          // so lange nach dem letzten Weiterlaufen der Spielzeit gilt Musik als spielend
@@ -256,6 +262,15 @@ function callerOf(v) {
     walk(v, 0);
     return out;
 }
+/** Text aus einem Feld vom Typ Utf8D: als Text, als Bytes oder in einer Hülle (ihr erster Text) */
+function textOf(v, max, d) {
+    if (typeof v === 'string') return clean(v, max);
+    if (Buffer.isBuffer(v) || v instanceof Uint8Array) return clean(Buffer.from(v).toString('utf8'), max);
+    if (!v || typeof v !== 'object' || (d || 0) >= 2) return '';
+    const k = Object.keys(v);
+    for (let i = 0; i < k.length; i++) { const t = typeof v[k[i]] === 'number' ? '' : textOf(v[k[i]], max, (d || 0) + 1); if (t) return t; }
+    return '';
+}
 /** Anruf aus einer Meldung: { state: 'idle'|'ringing'|'dialing'|'active'|'held', name, number } oder null (unbekannt) */
 function callOf(v) {
     const state = callStateOf(v, 0);
@@ -286,7 +301,9 @@ class Info {
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
         this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null; this.seen = {};
         // Anruf (seit 1.9.7): Zustand seit at; start: Beginn des Gesprächs (0: keins), end/talked: zuletzt beendetes
-        this.call = { state: 'idle', name: '', number: '', at: 0, start: 0, end: 0, talked: 0 };
+        this.call = { state: 'idle', name: '', number: '', from: -1, at: 0, start: 0, end: 0, talked: 0 };
+        // Name und Nummer je Instanz von VoiceCall (seit 1.9.8): { name, number, at: zuletzt geändert }
+        this.voice = VOICES.map(() => ({ name: '', number: '', at: 0 })); this.voiceSeen = {};
         this.onUrgent = null;
         this.cover = new Cover({ log: this.log, onChange: () => { this.rev++; this._urgent(); } });
     }
@@ -319,6 +336,14 @@ class Info {
         });
         w(IF.light, '1', { IndicatorSteeringColumn: (v) => this._stalk('isc', bcOf(v)), IndicatorSteeringColumnComplete: (v) => this._stalk('iscc', bcOf(v)) });
         w(IF.tel, '1', { aggregatedCallState: (v) => this.callFeed(v) });
+        // Anrufer: ohne _wrap, der schriebe Namen und Nummern ins Protokoll
+        VOICES.forEach((c, i) => {
+            const miss = (e) => { if (i === 0) this.log.info('zusatz: VoiceCall fehlt (' + e + ')'); };
+            try {
+                Promise.resolve(this.signals.watch(IF.voice, c, { name: (v) => this.voiceFeed(i, 'name', v), number: (v) => this.voiceFeed(i, 'number', v) }, this.log))
+                    .then((s) => { if (s && s.error) miss(s.error); }).catch((e) => miss(e && e.message));
+            } catch (e) { miss(e && e.message); }
+        });
         this.log.info('zusatz: Signale für Musik, Cover, Fahrt, Außentemperatur, Reifendruck, BC-Taste und Telefon abonniert');
     }
 
@@ -376,7 +401,13 @@ class Info {
         const c = callOf(v), k = this.call;
         if (!c) { this.log.info('zusatz: Anruf nicht lesbar: ' + brief(v)); return; }
         const now = this.clock(), was = this._callShown(now) ? k.state : 'idle';
-        const who = c.name || c.number ? ' (' + [c.name, c.number].filter((s) => s).join(', ') + ')' : '';
+        // der Anrufer aus VoiceCall, wenn die Meldung selbst keinen trägt (from: welche Instanz gerade auf der Karte steht)
+        if (c.state !== 'idle' && !c.name && !c.number) {
+            const vc = this._caller();
+            c.name = vc.name; c.number = vc.number; if (vc.i >= 0) k.from = vc.i;
+        }
+        // nur ob, nicht wer: das Protokoll geht als QR-Foto weiter
+        const who = c.name || c.number ? ' (mit ' + [c.name ? 'Name' : '', c.number ? 'Nummer' : ''].filter((s) => s).join(' und ') + ')' : '';
         if (c.state === k.state && !(c.state !== 'idle' && was === 'idle')) {
             // gleicher Zustand: nur Name oder Nummer können neu sein
             if (c.state !== 'idle' && ((c.name && c.name !== k.name) || (c.number && c.number !== k.number))) {
@@ -397,6 +428,31 @@ class Info {
         k.state = c.state; k.at = now;
         this.log.info('telefon: ' + CALL_TEXT[c.state] + who + (c.state === 'idle' && k.talked ? ', Gespräch ' + Math.round(k.talked / 1000) + ' s' : ''));
         this.rev++; this._urgent();
+    }
+    /** Name oder Nummer einer Instanz von VoiceCall; kommt sie während eines Anrufs, steht sie gleich auf der Karte */
+    voiceFeed(i, key, v) {
+        try {
+            const x = this.voice[i], t = textOf(v, key === 'name' ? 60 : 40), now = this.clock();
+            if (!x || x[key] === t) return;
+            x[key] = t; x.at = now;
+            if (t && !this.voiceSeen[key]) {
+                this.voiceSeen[key] = true;
+                this.log.info('telefon: VoiceCall ' + VOICES[i] + ' meldet ' + (key === 'name' ? 'einen Namen' : 'eine Nummer') + ' (' + t.length + ' Zeichen, ' + (typeof v === 'string' ? 'Text' : 'Hülle') + ')');
+            }
+            const k = this.call;
+            if (!this._callShown(now)) return;
+            // im Gespräch: BMW leert die Felder beim Auflegen oft vor dem Zustand (der Name bleibt stehen), und ein
+            // wartender Anruf (andere Instanz) überschreibt den Gesprächspartner nicht
+            if (k.state === 'active' || k.state === 'held') { if (!t || ((k.name || k.number) && k.from !== i)) return; }
+            const c = this._caller();
+            if (c.name !== k.name || c.number !== k.number) { k.name = c.name; k.number = c.number; k.from = c.i; this.rev++; this._urgent(); }
+        } catch (e) { this.log.warn('telefon: ' + (e && e.message)); }
+    }
+    /** wer laut VoiceCall anruft: die zuletzt geänderte Instanz mit Name oder Nummer */
+    _caller() {
+        let i = -1;
+        this.voice.forEach((x, j) => { if ((x.name || x.number) && (i < 0 || x.at > this.voice[i].at)) i = j; });
+        return { i, name: i < 0 ? '' : this.voice[i].name, number: i < 0 ? '' : this.voice[i].number };
     }
     /** läuft ein Anruf (nicht "kein Anruf", nicht hängengeblieben)? */
     _callShown(now) {
@@ -462,4 +518,4 @@ class Info {
     }
 }
 
-module.exports = { Info, IF, callOf, callStateOf, callerOf, CALL_STALE_MS, CALL_END_MS, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, targetRawOf, targetOf, TARGET_SCALES, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };
+module.exports = { Info, IF, VOICES, textOf, callOf, callStateOf, callerOf, CALL_STALE_MS, CALL_END_MS, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, targetRawOf, targetOf, TARGET_SCALES, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };

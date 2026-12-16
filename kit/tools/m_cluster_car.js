@@ -207,7 +207,7 @@ const log = { info: (m) => logAdd('I', m), warn: (m) => logAdd('W', m), error: (
 const handlers = {};
 const host = {
     log, settings, spec: SPEC, dataDir: DATA,
-    signals: { watch: (iface, inst, h) => { handlers[iface] = Object.assign(handlers[iface] || {}, h); return Promise.resolve({ available: true }); } },
+    signals: { watch: (iface, inst, h) => { if (/^Call[2-9]$/.test(inst)) return Promise.resolve({ available: true }); handlers[iface] = Object.assign(handlers[iface] || {}, h); return Promise.resolve({ available: true }); } },
 };
 const core = Main.makeCore(host);
 const VERSION = SPEC.version;
@@ -229,8 +229,9 @@ const car = {
     // Namen als Schlüssel ({ stringValue }) und das Cover als Datei; 'hmi': Radio/USB mit Titelzeile und Cover in Stücken
     media: { on: true, playing: true, i: 0, elapsed: 47, src: 'cp', cover: true },
     // Abstandstempomat (1.8.7): mode 'off' | 'acc' (regelt) | 'pause' (unterbrochen) | 'lim' (Begrenzer); bars 1..4
-    acc: { mode: 'off', speed: 120, bars: 3, target: false },
-    // Anruf (seit 1.9.7): 0 keiner, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten; name: Name und Nummer geraten in einer Hülle
+    // target: Fahrzeug davor, accDist Meter davor (seit 1.9.8)
+    acc: { mode: 'off', speed: 120, bars: 3, target: false }, accDist: 40,
+    // Anruf (seit 1.9.7): 0 keiner, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten; name: dazu Name und Nummer aus VoiceCall
     call: { state: 0, name: false },
 };
 const TRACKS = [
@@ -247,7 +248,7 @@ function sendFes() { const h = sig('de.bmw.infotainment.drivingexcitement.FES').
 function sendEngine() { const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusVehiclePartType; if (h) h({ typeEngine: ENGINE_RAW[car.engine] }); }
 function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').VehicleCondition; if (h) h({ statusConditionVehicle: car.on ? 'FAHREN' : 'PARKEN_BN_IO' }); }
 /* Abstandstempomat wie im Auto (QR-Logs 1.8.6 und 1.9.3): FASuS displayDriverAssistenceSystemLongitudinalGuidance;
- * "Fahrzeug davor" ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI). Seit 1.9.4 wie das Auto:
+ * mit Fahrzeug davor kommt in displayXCC das Bit 4 dazu (QR-Log 16.12.2026), displayGapInformation bleibt. Seit 1.9.4 wie das Auto:
  * Wunschtempo mit vertauschten Hälften (acc.js swapSpeed), Abstandsstufe als displayGapChoice = Striche * 2, beim Drücken
  * erst kurz + 1 (ACC_FLASH_MS) */
 const ACC_FLASH_MS = 150;
@@ -258,11 +259,11 @@ function sendAcc() {
     const xcc = a.mode === 'acc' || a.mode === 'pause';
     accAlive = (accAlive + 1) % 15;
     h({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: (accAlive * 37) % 256, aliveDisplayDriverAssistenceSystemLongitudinalGuidance: accAlive,
-        displayXCC: a.mode === 'acc' ? 56 : a.mode === 'pause' ? 48 : 0,
+        displayXCC: (a.mode === 'acc' ? 56 : a.mode === 'pause' ? 48 : 0) + (xcc && a.target ? 4 : 0),
         activeFunctionDriverAssistenceSystemLDM: xcc ? 'XCC_AKTIV' : a.mode === 'lim' ? 'SLD_AKTIV' : 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV',
         displaySLD: a.mode === 'lim' ? 8 : 0, statusISA2: a.mode === 'lim' ? 'ISA_AKTIV_MANUELL' : 'ISA_NICHT_AKTIV',
         displayGapChoiceMode: 'SIGNAL_UNBEFUELLT', displayHDC: 'KEINE_HDC_MINUS_ANZEIGE',
-        displayGapInformation: xcc && a.target ? 'ANZEIGE_DER_AI' : 'KEINE_ANZEIGE_DER_AI',
+        displayGapInformation: 'KEINE_ANZEIGE_DER_AI',
         displayGapChoice: xcc ? a.bars * 2 + (accFlash ? 1 : 0) : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10,
         valueRequestSpeed: a.mode === 'off' ? 0 : AccMod.swapSpeed(a.speed) });
 }
@@ -327,30 +328,35 @@ function pressBc() {
     h({ operationColumnStalks: 0x40 });
     setTimeout(() => h({ operationColumnStalks: 0 }), 150);
 }
-/* Fahrzeug davor (seit 1.9.7, ahead.js): de.bmw.dass.GapVehicleAhead mit den Teilen aus dem Katalog im Auto (QR-Log 1.8.5);
- * die Werte sind geraten (Einheiten unbekannt, Messung und Art des Fahrzeugs als Zahl), nur damit der Probelauf etwas
- * protokolliert; "Fahrzeug davor" schaltet dieselbe Taste wie beim Tempomaten (accTarget) */
+/* Fahrzeug davor (ahead.js): de.bmw.dass.GapVehicleAhead mit den Werten, wie sie im Auto kamen (QR-Log 16.12.2026): gap in
+ * 0,2 m (252: weiter, 253: keins), x in 0,1 m (4093: keins); mehrmals je Sekunde. Dass x über 50 m weiterzählt, ist
+ * angenommen. Schalter accTarget, Abstand accDist */
 let aheadAlive = 0;
 function sendAhead() {
-    const I = 'de.bmw.dass.GapVehicleAhead', t = car.acc.target, gap = t ? Math.round(15 + car.speed * 0.5) : 0;
+    if (!car.on || !car.dataOk) return;
+    const I = 'de.bmw.dass.GapVehicleAhead', t = car.acc.target, d = car.accDist, NO = 'FUNKTIONSSCHNITTSTELLE_IST_NICHT_VERFUEGBAR';
     aheadAlive = (aheadAlive + 1) % 15;
-    call(I, 'GapVehicleDrivingAhead', { qualifierFunctionVehicleDrivingAhead: 0, statusMeasurementVehicleDrivingAhead: t ? 1 : 0, gapVehicleDrivingAhead: gap,
-        vehicleTypeVehicleDrivingAhead: t ? 1 : 0, lampStatusVehicleDrivingAhead: 0 });
-    call(I, 'DataFrontVehicle', { cRCDataFrontVehicle: (aheadAlive * 37) % 256, aLIVDataFrontVehicle: aheadAlive, frontVehicleObjectID: t ? 7 : 0,
-        frontVehicleSpeedX: t ? Math.round(car.speed * 10) : 0, frontVehicleSpeedY: 0, frontVehicleGapX: gap * 10, frontVehicleGapY: 0,
-        qualifierEventDataFunctionFrontVehicle: t ? 'EVENT_DATA_AVAILABLE' : 'EVENT_DATA_NOT_AVAILABLE', qualifierExtendedFunctionFrontVehicle: 'NORMAL_OPERATION_MODE' });
-    call(I, 'DataFrontVehicleExtended', { frontVehicleExtendedObjectID: t ? 7 : 0, frontVehicleExtendedObjectType: t ? 'CAR_WITH_OR_WITHOUT_TRAILER' : 'SIGNAL_UNBEFUELLT',
-        frontVehicleExtendedStatusMove: t ? 'MOVING_OBJECT_MOVEMENT_DIRECTION_SAME_AS_EGOVEHICLE' : 'SIGNAL_UNBEFUELLT', frontVehicleExtendedWidth: t ? 18 : 0 });
+    call(I, 'DataFrontVehicle', { cRCDataFrontVehicle: (aheadAlive * 37) % 256, aLIVDataFrontVehicle: aheadAlive, frontVehicleObjectID: t ? 27 : 253,
+        frontVehicleSpeedX: t ? 1500 + Math.round(car.speed / 0.36) : 4093, frontVehicleSpeedY: t ? 1500 : 4093, frontVehicleGapX: t ? Math.round(d * 10) : 4093, frontVehicleGapY: t ? 1500 : 4093,
+        qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE', qualifierExtendedFunctionFrontVehicle: 'NORMAL_OPERATION_MODE' });
+    call(I, 'GapVehicleDrivingAhead', { qualifierFunctionVehicleDrivingAhead: 'FUNKTION_VERFUEGBAR', statusMeasurementVehicleDrivingAhead: t ? 'ELEMENT__GEMESSEN' : 'KEIN_ELEMENT_GEMESSEN',
+        gapVehicleDrivingAhead: t ? Math.min(252, Math.round(d * 5)) : 253, vehicleTypeVehicleDrivingAhead: t ? 'ZWEISPURIGES_FAHRZEUG' : 'SIGNAL_UNGUELTIG', lampStatusVehicleDrivingAhead: t ? 'LICHT_AUS' : 'SIGNAL_UNGUELTIG' });
+    call(I, 'DataFrontVehicleExtended', { frontVehicleExtendedObjectID: t ? 27 : 253, frontVehicleExtendedObjectType: t ? 'CAR_WITH_OR_WITHOUT_TRAILER' : NO,
+        frontVehicleExtendedStatusMove: t ? 'MOVING_OBJECT_MOVEMENT_DIRECTION_SAME_AS_EGOVEHICLE' : NO, frontVehicleExtendedWidth: t ? 16 : 253 });
 }
-/* Anruf (seit 1.9.7): ConnectivityAggregator.aggregatedCallState wie bei Cockpit+ als Zahl; mit "Name" geraten als Hülle
- * mit Name und Nummer (ob das Auto sie meldet, zeigt erst die telefon-suche im QR-Log) */
+setInterval(sendAhead, 100);
+/* Anruf: ConnectivityAggregator.aggregatedCallState, der Zustand als Name wie im Auto ("DISCONNECTED" im QR-Log vom
+ * 16.12.2026; die anderen Namen sind geraten). Mit "Name" dazu Name und Nummer aus VoiceCall (Instanz Call1), kurz nach
+ * dem Klingeln wie bei einem echten Anruf; nach dem Auflegen leer */
+const CALL_NAMES = ['DISCONNECTED', 'INCOMING', 'CONNECTED', 'DIALING', 'ON_HOLD'];
 function sendCall() {
-    const I = 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', c = car.call;
-    call(I, 'aggregatedCallState', c.name ? { aggregatedCallState: c.state, callerName: 'Anna Schmidt', phoneNumber: '+49 171 2345678' } : c.state);
+    const T = 'de.bmw.infotainment.connectivity.telephony.', c = car.call, on = c.state > 0 && c.name;
+    call(T + 'ConnectivityAggregator', 'aggregatedCallState', CALL_NAMES[c.state] || CALL_NAMES[0]);
+    call(T + 'VoiceCall', 'name', on ? 'Anna Schmidt' : '');
+    call(T + 'VoiceCall', 'number', on ? '+49 171 2345678' : '');
 }
 function sendSlow() {
     if (!car.on || !car.dataOk) return;
-    sendAhead();
     call('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: Math.round(car.coolant + 48), temperatureEngineOilDrive: Math.round(car.oil + 48) });
     call('de.bmw.infotainment.KombiIF', 'statusRangeTankStatus', { range: Math.round(car.range), mileageKilometre: Math.round(car.odo) });
     call('de.bmw.infotainment.KombiIF', 'statusBordcomputerAverage', { consumptionAverage1BC1: Math.round(car.consumption * 10), statusUnitOfMeasurementConsumptionBC: 1, speedAverage1BC1: Math.round(car.avgSpeed * 10) });
@@ -433,6 +439,15 @@ function huTap(x, y, long) {
 }
 
 /* ---------- Lage von BMWs Anzeige (nachgestellt, an BMWs Bögen: Standard-Einpassung) ---------- */
+// BMWs graue Fläche im linken Instrument (Comfort), aus den Fotos vom 8. und 16.12.2026 auf Bildschirmpunkte umgerechnet
+// (rechts gespiegelt): erst die Innenkante vom oberen Ende (y 88-106, dort schräg abgeschnitten) bis unten, dann ihr
+// äußerer Rand (die Leuchtlinie) zurück. Bis 1.9.7 nahm der Simulator dafür unsere eigene Seitenfläche, die oben anders
+// endet: dass BMWs Kante durch den Saum der Karte schien, war hier nicht zu sehen
+const BMW_FACE = [[670, 88], [664, 106], [600, 112], [570, 117], [552, 122], [540, 130], [526, 147], [508, 173], [462, 242], [425, 305],
+    [412, 340], [410, 365], [418, 409], [440, 452], [478, 540], [511, 608]];
+const BMW_GLOW = [[342, 608], [299, 594], [267, 570], [233, 533], [199, 470], [167, 408], [156, 370], [160, 333], [180, 289], [214, 238],
+    [267, 190], [320, 151], [414, 121], [480, 108], [520, 103], [560, 98], [600, 93], [640, 90], [670, 88]];
+const bmwSide = (pts, s) => (s === 'R' ? pts.map((p) => [Gm.W - p[0], p[1]]) : pts);
 function layout() {
     const DEF = { fit: { scale: 116, x: 0, y: 0 } };
     const side = (s) => {
@@ -443,11 +458,9 @@ function layout() {
             pts.push([].concat(P(r - 10), P(r - 34), P(r - 62), P(70)));
         }
         const step = Math.max(1, Math.floor(Gm.outline(s).length / 260));
-        // BMWs graue Fläche liegt genau unter unserer Seitenfläche (geometry.panel, aus den Fotos vermessen); rechts
-        // daneben (Digitaltempo, Gang) ist BMWs Anzeige schwarz
         return {
             ring: Gm.outline(s).filter((p, i) => i % step === 0).map((p) => Gm.fwd(p, s, DEF).map(Math.round)),
-            face: Gm.panel(s).map((p) => Gm.fwd(p, s, DEF).map((v) => Math.round(v * 10) / 10)),
+            face: bmwSide(BMW_FACE.concat(BMW_GLOW), s), edge: bmwSide(BMW_FACE, s), glow: bmwSide(BMW_GLOW, s),
             c: Gm.fwd(Gm.S(Gm.C, s), s, DEF), pts,
         };
     };
@@ -464,7 +477,7 @@ function status() {
         car: { speed: car.speed, rpm: car.rpm, gear: car.gear, on: car.on, dataOk: car.dataOk, fes: car.fes, engine: car.engine, drive: car.drive,
             cc: car.cc.map((c) => c.text), blinker: car.blinker, lowBeam: car.lowBeam, highBeam: car.highBeam, belt: car.belt,
             fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption,
-            acc: car.acc, call: car.call },
+            acc: car.acc, accDist: car.accDist, call: car.call },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
         media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, src: car.media.src, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
@@ -528,6 +541,7 @@ function action(a) {
         case 'acc': car.acc.mode = v; sendAcc(); break;
         case 'accSpeed': car.acc.speed = Math.max(30, Math.min(210, car.acc.speed + Number(v))); sendAcc(); break;
         case 'accGap': pressAccGap(); break;
+        case 'accDist': car.accDist = Math.max(2, Math.min(200, Number(v) || 2)); break;
         case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
         case 'call': car.call.state = Number(v) || 0; sendCall(); break;
         case 'callName': car.call.name = !car.call.name; sendCall(); break;

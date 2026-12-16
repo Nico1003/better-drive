@@ -2,7 +2,7 @@
   "id": "m_cluster",
   "title": "M Kombi",
   "description": "Tacho und Drehzahlmesser im Stil der M-Modelle direkt im Kombi, mit Schaltanzeige und Startanimation, standardmäßig in Sport Individual. Dazu die Waze-Karte innen, Digitaltempo mit Abstandstempomat und eine Infokarte (Musik, Fahrt, Reifendruck). Braucht das Tool Cluster-Renderer (M Kombi).",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -67,12 +67,17 @@
       "_optional": "Anruf über das Handy (seit 1.9.7): klingelt, Gespräch, gehalten als Karte in den Zusatzanzeigen, solange er läuft",
       "aggregatedCallState": "rs"
     },
+    "de.bmw.infotainment.connectivity.telephony.VoiceCall": {
+      "_optional": "Name und Nummer des Anrufers für die Anrufkarte (seit 1.9.8)",
+      "name": "rs",
+      "number": "rs"
+    },
     "de.bmw.infotainment.fasus.FASuS": {
       "_optional": "Abstandstempomat: Wunschtempo, Abstandsstufe und Fahrzeug davor (seit 1.8.6 im Protokoll, seit 1.8.7 unter dem Digitaltempo und als Marke am Tacho)",
       "displayDriverAssistenceSystemLongitudinalGuidance": "rs"
     },
     "de.bmw.dass.GapVehicleAhead": {
-      "_optional": "Fahrzeug davor (seit 1.9.7 nur im Protokoll): Abstand, Art und Messung des erfassten Fahrzeugs vor dem eigenen",
+      "_optional": "Fahrzeug davor beim Abstandstempomaten (seit 1.9.8): das Auto über dem Digitaltempo nur, wenn eins erfasst ist, nach seinem Abstand näher oder weiter weg",
       "GapVehicleDrivingAhead": "s",
       "DataFrontVehicle": "s",
       "DataFrontVehicleExtended": "s"
@@ -125,7 +130,7 @@
     {"key": "speedShow", "label": "Tempo (Zeiger und Zahl)", "group": "Zusatzanzeigen", "type": "choice", "default": "car",
      "options": [["car", "Genau (Signal des Autos)"], ["oem", "Wie BMWs Tacho (+2,5 % +1,5 km/h)"]]},
     {"key": "acc", "label": "Abstandstempomat", "type": "choice", "default": "on",
-     "options": [["on", "Zeigen wie BMW (Auto und grüne Abstandsstreifen über dem Tempo; Strich und Wunschtempo am Tacho)"], ["off", "Aus"]]},
+     "options": [["on", "Zeigen wie BMW (grüne Abstandsstreifen über dem Tempo, dazu das erfasste Auto davor nach seinem Abstand; Strich und Wunschtempo am Tacho)"], ["off", "Aus"]]},
     {"key": "shift", "label": "Schaltanzeige", "type": "choice", "default": "flash", "options": [["flash", "Felder unter dem Logo, blinken am Schaltpunkt"], ["glow", "Felder unter dem Logo, ohne Blinken"], ["off", "Aus"]]},
     {"key": "warm", "label": "Warmlauf wie BMW M", "type": "choice", "default": "on", "options": [["on", "An (bei kaltem Öl gelb/roter Bereich und Schaltanzeige früher)"], ["off", "Aus"]]},
     {"key": "coldOil", "label": "Öl gilt als kalt unter", "type": "number", "unit": "°C", "default": 75, "steps": [60, 65, 70, 75, 80, 85, 90]},

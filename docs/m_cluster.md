@@ -542,12 +542,24 @@ inneren Ende der Zeiger liegt sie zu 30–55 % darüber, die Zeiger scheinen dur
 Feinjustage. **Seit 1.9.7 oben in der Mitte gerade** (im Auto auf einem Foto in Comfort markiert: oben in der Mitte sah
 die Karte abgeschnitten aus; dann auf einem Bild aus dem Simulator als gerader roter Strich gewünscht, etwa y 116 von
 x 724 bis 1186): bis 1.9.6 war die obere Linie eine flache Kuppel über die ganze Breite (`BMW.top + BMW.topRise ·
-(Abstand zur Mitte / 560)²`), in der Mitte am höchsten. Jetzt läuft sie zwischen den oberen Enden von BMWs Ringen
-waagrecht, auf der Höhe, die sie bis dahin 240 px neben der Mitte hatte: Beginn y 91, halb deckend y 113, ganz deckend
-y 129 (über 44 px eingeblendet wie bisher). Bis 200 px von der Mitte zählt dafür der Abstand fest als 240 (`BMW.flatIn`),
-bis 280 px geht er ohne Knick in den echten über (`BMW.flatOut`, `art.flatAx`); ab 280 px, bei BMWs obersten Ziffern
-(„330“, „6“) und weiter außen, ist alles wie bisher. Ganz außen am Strich senkt der seitliche Saum an BMWs Ringen die
-Linie um höchstens 2 px. Unter dem sichtbaren Emblem ist so gut wie keine Karte (unter 5 %, Standard-Einpassung). Ein Bogen nach oben (Karte
+(Abstand zur Mitte / 560)²`), in der Mitte am höchsten. In 1.9.7 lief sie bis 200 px neben der Mitte waagrecht (halb deckend y 113, über 44 px eingeblendet) und
+fiel ab 280 px wie bisher ab.
+
+**Seit 1.9.8 gerade bis an BMWs graue Flächen** (auf dem Foto vom 16.12.2026 war die Kante trotz 1.9.7 fleckig): Die
+Linie selbst war gerade, aber BMWs graue Seitenflächen enden neben der Mitte schräg bei x 670 bzw. 1250 (y 88 bis 106),
+ihre Unterkante fällt bis x 550 bzw. 1370 auf y 122 und knickt dann steil nach unten, darunter ist BMWs Anzeige schwarz.
+Dort war die Karte erst halb deckend (oben 44 px, seitlich 130 px Saum), und BMWs Kante schien als grauer Zipfel mit
+schwarzem Spalt durch. Jetzt gilt bis 400 px neben der Mitte (`BMW.flat`) eine gerade Linie mit kurzem Saum: Beginn
+y 103 (`flatTop`), halb deckend y 113, ganz deckend y 123 (`flatFeather` 20), seitlich 60 statt 130 px (`featherTop`,
+nur oberhalb y 360). BMWs Unterkante liegt damit ab y 122 unter der deckenden Karte. Unter „200“ und „5“ (385 bis
+520 px neben der Mitte, `digit`) beginnt die Karte 10 px tiefer, damit BMWs Ziffern ganz bleiben; bis 520 px
+(`BMW.round`) geht alles ohne Stufe in die Form von 1.9.6 über, weiter außen und unten ist es dieselbe. Höher geht die
+Linie nicht: „260“ und „6“ reichen bis y 104. Preis dafür: oben deckt die Karte etwas mehr vom inneren Ende des Zeigers
+(etwa ab 180 km/h). Der Zipfel von BMWs Fläche über der Linie bleibt zu sehen, er gehört zu BMWs Anzeige. Die Maße
+stammen aus drei entzerrten Fotos (8. und 16.12.2026, Abweichung gut 1 px); der Simulator zeichnet BMWs Flächen seitdem
+nach ihnen (`BMW_FACE`), vorher nahm er unsere eigene Seitenfläche und zeigte den Fehler nicht.
+
+Unter dem sichtbaren Emblem ist so gut wie keine Karte (unter 5 %, Standard-Einpassung). Ein Bogen nach oben (Karte
 in der Mitte höher, das Emblem in BMWs Anzeige dafür höher und gleitend, dazu oben ein Bogen im Kartenfenster der
 M-Anzeige), kurz in 1.9.7 gebaut, war im Auto nicht gewünscht und ist wieder weg; die M-Anzeige bleibt, wie sie war.
 In der M-Anzeige gilt das Kartenfenster. Beim Wechsel der Ansicht bekommt die Maske der
@@ -718,10 +730,10 @@ hat):
     Einstellung (außer „keine Karte“), für das ganze Gespräch. Oben ein runder Knopf (80 px) mit Hörer, eine eigene
     Effektebene (`FS_CALL`): grün; klingelt oder wählt es, läuft ein grüner Ring vom Knopf nach außen und verblasst
     (eine Animation von `u_ring` im Renderer, in Schleife, 1,4 s; sie endet mit dem Klingeln); gehalten orange; nach
-    dem Auflegen 3 s rot mit liegendem Hörer. Darunter fett Name oder Nummer des Anrufers, falls das Auto sie meldet
-    (sonst der Zustand), dann der Zustand („Eingehender Anruf“, „Ausgehender Anruf“, „Telefonat“, „Gehalten“, „Anruf
+    dem Auflegen 3 s rot mit liegendem Hörer. Darunter fett Name oder Nummer des Anrufers (seit 1.9.8 aus
+    `VoiceCall`; ohne beides der Zustand), dann der Zustand („Eingehender Anruf“, „Ausgehender Anruf“, „Telefonat“, „Gehalten“, „Anruf
     beendet“) und mittig die Dauer des Gesprächs („1:23“, ab dem Annehmen, über „gehalten“ hinweg). Ein Anruf, der
-    nicht angenommen wird, verschwindet gleich. Das Signal: `ConnectivityAggregator.aggregatedCallState` (siehe
+    nicht angenommen wird, verschwindet gleich. Die Signale: `ConnectivityAggregator.aggregatedCallState` und `VoiceCall` (siehe
     [Signale](#signale));
   - **Automatisch** (Standard): Musik, solange etwas läuft; sonst Motor, solange das Öl kalt ist; sonst die Fahrt.
     Ein Anruf geht immer vor.
@@ -852,15 +864,22 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Re
 (`CarPlayMedia`: `currentItemMetadata`, `playerState`, seit 1.7.2 `currentItemTime`), seit 1.7.2 die BC-Taste
 `Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40), seit 1.9.7
 das Telefon `de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator.aggregatedCallState` (Instanz 1, wie
-Cockpit+; von dort nur Name und Feld übernommen). Wie es kodiert ist, ist im Auto noch ungeprüft: die App nimmt
-eine Zahl (0 kein Anruf, 1 klingelt, 2 Gespräch, 3 wählt, 4 gehalten, wie Cockpit+), einen Namen (etwa „INCOMING“,
-„CALL_STATE_DISCONNECTED“, „HELD“) oder eine Hülle mit einem davon (`info.callOf`); Name und Nummer des Anrufers
-nimmt sie aus Teilen der Hülle, die so heißen (falls es sie gibt). Jeder Wechsel steht im Protokoll („telefon:
-klingelt“, „telefon: Gespräch (Anna Schmidt)“, „telefon: kein Anruf, Gespräch 71 s“), die erste Meldung ganz
-(„zusatz: erstes ConnectivityAggregator.aggregatedCallState …“). Klingelt oder wählt es länger als 2 min ohne neue
-Meldung, gilt der Anruf als vorbei. Die Suche im Katalog schreibt die Felder von `ConnectivityAggregator` mit ihren
-Typen und Werten und andere Schnittstellen der Telefonie ins Protokoll („telefon-suche: …“, höchstens 30 Zeilen,
-`accscan.phone`): daran sieht man im nächsten QR-Log, wie der Zustand kodiert ist und wo Name und Nummer stehen. Fehlt dem
+Cockpit+; von dort nur Name und Feld übernommen). Im Auto kommt der Zustand als Name: ohne Anruf „DISCONNECTED“
+(QR-Log 16.12.2026); die Namen während eines Anrufs sind noch ungesehen. Die App versteht die naheliegenden
+(„INCOMING“, „RINGING“, „CONNECTED“, „ACTIVE“, „DIALING“, „ON_HOLD“ …), eine Zahl (0 kein Anruf, 1 klingelt,
+2 Gespräch, 3 wählt, 4 gehalten, wie Cockpit+) oder eine Hülle mit einem davon (`info.callOf`). Jeder Wechsel steht im
+Protokoll („telefon: klingelt“, „telefon: Gespräch (mit Name und Nummer)“, „telefon: kein Anruf, Gespräch 71 s“), die
+erste Meldung ganz („zusatz: erstes ConnectivityAggregator.aggregatedCallState …“), eine unlesbare auch. Klingelt oder
+wählt es länger als 2 min ohne neue Meldung, gilt der Anruf als vorbei.
+
+**Name und Nummer des Anrufers (seit 1.9.8):** Die Suche von 1.9.7 fand im Auto
+`de.bmw.infotainment.connectivity.telephony.VoiceCall` mit den Instanzen `Call1` bis `Call9` und den Feldern `name`,
+`number` (beide Text), `contactID`, `duration` und `multiparty`. Die App abonniert `name` und `number` von `Call1` bis
+`Call3` (`info.VOICES`, in app.json optional). Es gilt die zuletzt geänderte Instanz; kommt der Name erst nach dem
+Klingeln, steht er sofort auf der Karte. Im Gespräch überschreibt ein wartender zweiter Anruf den Gesprächspartner
+nicht, und leert BMW die Felder vor dem Auflegen, bleibt der Name bis zum Ende stehen. Ins Protokoll kommt nur, dass es
+einen Namen oder eine Nummer gibt („telefon: VoiceCall Call1 meldet einen Namen (12 Zeichen, Text)“), nie der Inhalt:
+das QR-Log geht als Foto weiter. Mit einem echten Anruf ist das im Auto noch ungeprüft. Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
 **Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige seit 1.8.7):** Für eine Anzeige wie bei BMW (im
@@ -884,10 +903,34 @@ des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchs
 Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
 ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen).
 
-**Fahrzeug davor (seit 1.9.7, nur im Protokoll):** `displayGapInformation` stand in jedem Log auf
-`KEINE_ANZEIGE_DER_AI`, auch hinter anderen Autos; welcher Wert ein Fahrzeug davor meldet, ist offen. Die Liste
-„acc-werte“ von 1.9.0 hätte die möglichen Werte genannt, war aber nach 40 Zeilen zu Ende (QR-Log 1.9.3: „… 264 Zeilen
-mehr“, davor die Typen der Parksensoren und des Anhängers). Darum zwei Dinge:
+**Fahrzeug davor (Protokoll seit 1.9.7, Anzeige seit 1.9.8):** `displayGapInformation` stand in jedem Log auf
+`KEINE_ANZEIGE_DER_AI`, auch hinter anderen Autos. **Gefunden (QR-Log vom 16.12.2026 mit 1.9.7, Fahrt hinter einem
+Auto):** `de.bmw.dass.GapVehicleAhead` meldet es, auch ohne eingeschalteten Tempomaten.
+
+| Feld | ohne Fahrzeug | mit Fahrzeug |
+|---|---|---|
+| `GapVehicleDrivingAhead` | `KEIN_ELEMENT_GEMESSEN`, Abstand 253 | `ELEMENT__GEMESSEN`, Abstand 252 (zu weit) oder der Wert, Art `ZWEISPURIGES_FAHRZEUG` oder `TYP_UNBEKANNT` |
+| `DataFrontVehicle` | alle Zahlen 4093, ID 253 | `x` = 2 × Abstand, `y` und `vy` um 1500 (wohl die Null), `vx` um 1590 |
+
+Einheiten, aus den Werten geschlossen und nicht bestätigt: Abstand in 0,2 m (100 bis 124 sind 20 bis 25 m bei 38 km/h),
+`x` in 0,1 m, `vx` in 0,1 m/s über 1500. Gleichzeitig trug `displayXCC` (FASuS) das Bit 4 (60 und 2108 statt 56 und
+2104), vermutlich BMWs „Fahrzeug erfasst“. `displayGapInformation` blieb dabei auf `KEINE_ANZEIGE_DER_AI`.
+
+**Anzeige (seit 1.9.8):** Das Auto über dem Digitaltempo erscheint nur noch, wenn eins erfasst ist; sonst steht der
+grüne Teppich allein da. Es steht nach seinem wirklichen Abstand näher oder weiter weg:
+
+- **Platz** (`ahead.placeOf`, 0,5 bis 4,55): gemessen wie die Abstandsstufen in Sekunden. 1 bis 4 heißt genau im Abstand
+  dieser Stufe, das Auto steht dann direkt am Ende des Teppichs mit so vielen Streifen. Näher rückt es über die Streifen
+  nach unten und wird größer (höchstens 1,45-fach, näher geht es im Bild nicht), weiter weg wird es kleiner und steht höher.
+- **Abstand der Stufen:** 3 m und dazu 1 / 1,5 / 2 / 2,5 s (`GAP_0`, `GAP_S`). Stufe 3 stammt aus dem QR-Log (20 bis 25 m
+  bei rund 33 km/h), **die Stufen 1, 2 und 4 sind geschätzt**.
+- **Mehr als 50 m:** Dort steht `gap` auf 252. Zählt `x` weiter (im Auto noch nicht gesehen), gilt `x`. Sonst ist nur
+  „weiter als 50 m“ bekannt; das Auto steht dann nie näher als am Ende des Teppichs.
+- **Bewegung** (`Widgets.follow`, `_carSet`, `_carFade`): Es blendet in 250 ms ein und in 400 ms aus und folgt dem Abstand
+  mit 350 ms Trägheit, gesendet nur bei Änderung. Den neuen Platz gibt `ahead.onPlace` höchstens alle 150 ms weiter. Reißt
+  die Messung kurz ab, bleibt das Auto noch 0,8 s stehen. Ohne Übergänge (Einstellung „Zeigerbewegung“ direkt) sofort.
+- **Ohne Werte der Schnittstelle** (nicht da oder 2 s alt) entscheidet Bit 4 in `displayXCC`; das Auto steht dann am Ende
+  des Teppichs.
 
 - `apps/m_cluster/ahead.js` abonniert `de.bmw.dass.GapVehicleAhead` (in app.json optional) mit den drei Feldern aus
   dem Katalog im Auto (QR-Log 1.8.5): `GapVehicleDrivingAhead` (`statusMeasurement…`, `gap…`, `vehicleType…`,
@@ -895,13 +938,13 @@ mehr“, davor die Typen der Parksensoren und des Anhängers). Darum zwei Dinge:
   `frontVehicleSpeedX/Y`, `frontVehicleObjectID`, `qualifierEventDataFunctionFrontVehicle` `EVENT_DATA_AVAILABLE` /
   `…_REDUCED` / `…_NOT_AVAILABLE`, `qualifierExtendedFunctionFrontVehicle`) und `DataFrontVehicleExtended`
   (`…ObjectType` `CAR_WITH_OR_WITHOUT_TRAILER`, `TRUCK_BUS_VAN`, `CYCLIST` …, `…StatusMove`, `…Width`). Ins
-  Protokoll „vorne: …“ kommen mit kurzen Namen (`mess`, `gap`, `typ`, `q`, `x`, `vx`, `id` …) der erste Wert jedes
-  Felds, jede Änderung der Zustände (nicht der Objekt-ID) und bei eingeschaltetem Tempomaten höchstens alle 5 s die
-  Zahlen; dahinter der Stand des Tempomaten mit `displayGapInformation` („| ACC an, ai KEINE_ANZEIGE_DER_AI“).
-  Höchstens 80 Zeilen je Start, nach 30 s einmal, ob die Schnittstelle da ist und wie viele Werte kamen. Die Anzeige
-  ändert sich dadurch nicht.
-- Die Suche im Katalog (`accscan.ahead`, Zeilen „vorne-suche: …“, höchstens 40) ersetzt seit 1.9.7 „acc-werte“ und
-  nennt nur, was dafür zählt, das Wichtigste zuerst: die Werte von `displayGapInformation`; die Felder von
+  Protokoll „vorne: …“ kommt mit kurzen Namen (`mess`, `gap`, `typ`, `q`, `x`, `vx`, `id` …) der erste Wert jedes
+  Felds. Danach schreibt es nur mit eingeschaltetem Tempomaten: wenn ein Fahrzeug kommt oder geht, sonst höchstens alle
+  15 s, etwa `vorne: 24,7 m, Platz 3,5 (gap 124, x 247) | ACC an, 3 Striche, Ziel ja, 35 km/h` („Ziel“ ist Bit 4 in
+  `displayXCC`, zum Vergleich). Höchstens 40 kurze Zeilen je Start (bis 1.9.7 80 lange, sie füllten das QR-Log), nach 30 s
+  einmal, ob die Schnittstelle da ist und wie viele Werte kamen.
+- Die Suche im Katalog (`accscan.ahead`, Zeilen „vorne-suche: …“, höchstens 40) ersetzte in 1.9.7 „acc-werte“ und
+  nannte nur, was dafür zählt, das Wichtigste zuerst: die Werte von `displayGapInformation`; die Felder von
   GapVehicleAhead mit Typ und Zugriff (r Abfrage, s Benachrichtigung, w Setzen), die Teile ihrer Hüllen und die Werte
   ihrer Aufzählungen; welche Felder (`Schnittstelle.Feld`, bis drei Hüllen tief) BMWs Symbole fürs Fahrzeug davor
   tragen (`LDMIconId` mit `ACC_WITH_TARGET_OBJECT`, `AccSymHUD`, `DisplayDataServerTypes.ACC`,
@@ -940,7 +983,12 @@ bleiben stehen und springen dann). Der Katalog ändert sich nur mit einem Update
 `accscan.searchOnce` einmal, frühestens 20 s nach dem Start und nur im Stand (bis 3 km/h, sonst alle 10 s wieder
 gefragt), und legt die Zeilen im Datenordner ab (`katalog_suche.json`), gültig, solange Größe und Zeit des Katalogs
 und `accscan.js` gleich sind. Danach kommen die gemerkten Zeilen ohne Lesen ins Protokoll, nach dem Start und weiter
-alle 30 min (fürs QR-Log). Die letzte Zeile nennt die Dauer des Laufs: „katalog: 4.7 MB in … ms durchsucht“.
+alle 30 min (fürs QR-Log). Die letzte Zeile nennt die Dauer des Laufs: „katalog: 4.7 MB in … ms durchsucht“ (im Auto
+3,1 s für 4,9 MB).
+
+**Seit 1.9.8 läuft die Suche nicht mehr:** Tempomat, Solldruck, Fahrzeug davor und Anrufer sind gefunden, und ihre Zeilen
+machten ein Viertel des QR-Logs vom 16.12.2026 aus. `accscan.js` bleibt für die nächste offene Frage (der Aufruf steht als
+Hinweis in `main.js`).
 
 **Und warum das QR-Log von 1.9.0 trotzdem fast leer war (17 Zeilen, eine Seite):** Das QR-Log las nur die letzten
 128 kB der Datei. BMWs SDK schreibt zu manchen Fehlern (etwa „openEntryState … INVALID_UUID“ beim Öffnen der App)
@@ -954,7 +1002,7 @@ Die Fahrten mit 1.8.6 (QR-Log 7.12.2026: ACC ein, Abstand verstellt, unterbroche
 | Teil | im Auto gesehen | gedeutet (`acc.decode`) |
 |---|---|---|
 | `activeFunctionDriverAssistenceSystemLDM` | `XCC_AKTIV`, `SLD_AKTIV`, `KEINE_LAENGSDYNAMIKFUNKTION_AKTIV` | ACC / Begrenzer / aus |
-| `displayXCC` | 56; 48 kurz vor dem Ausschalten; 60 einmal in Fahrt; 2104 (= 2048 + 56) beim Setzen; 0 | Bit 8: regelt (fehlt bei 48: unterbrochen); 0: aus |
+| `displayXCC` | 56; 48 kurz vor dem Ausschalten; 60 und 2108 hinter einem Auto; 2104 (= 2048 + 56) beim Setzen; 0 | Bit 8: regelt (fehlt bei 48: unterbrochen); Bit 4: vermutlich Fahrzeug erfasst (seit 1.9.8 `target`, zählt nur, wenn `ahead.js` keine Werte hat); 0: aus |
 | `displayGapChoice` | 1.8.6: 6, 5, 4, 7, 6; 1.9.3: 4, 3, 2, 3, 2, 5, 4, 7, 6, 5, 4, 7, 6, 5, 4 beim Drücken der Abstandstasten, der ungerade Wert jeweils nur kurz vor dem geraden; auf 2 änderte ein Druck nichts; 0 bei Begrenzer und aus | seit 1.9.4 Striche = halber Wert, abgerundet (2 = 1 Strich, 8 = 4 Striche; der kurze Wert + 1 zählt schon zur neuen Stufe). Dass 6 drei Striche sind: am 7.12. blieb 6 stehen, BMWs Anzeige zeigte am 8.12. drei (Foto). 1.8.7 bis 1.9.0 rechneten Wert − 3, 1.9.1 bis 1.9.3 8 − Wert: beides falsch, der kurze Wert galt als eigene Stufe |
 | `displayRequestSpeed` | 10 meist, 11 kurz beim Verstellen, 6 zusammen mit `displayXCC` 48 | 6: Wunschtempo grau |
 | `valueRequestSpeed` | 1.8.6 abgeschnitten; 1.9.3: 1798, 3078, 2310, 1797, 2053, 2565, 5, 2821, 3078, 7, 3846; 0 aus | die km/h mit vertauschten Hälften: Bit 8…11 sind die unteren 4 Bit, Bit 0…7 die oberen (1798 = 0x706 → 0x67 = 103 km/h). Die Wippe belegt es: +1 km/h = +256, zum nächsten Zehner 88 → 90, zurück auf 80 = 5 (über 4096 hinaus). Seit 1.9.4 so gelesen (103, 108, 105, 87, 88, 90, 80, 91, 108, 112, 111), 5…250, sonst keine Zahl; 1.8.7 bis 1.9.3 lasen den Wert als km/h (meist keine Zahl, 5 und 7 als 5 und 7 km/h); seit 1.9.1 auch aus einer Struktur |
@@ -970,8 +1018,9 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
   Heckscheibe, roten Rückleuchten, Kennzeichen, Rädern und Schatten; darunter ein dunkelgrüner Teppich in Perspektive
   mit so vielen hellgrünen Streifen, wie die Abstandsstufe sagt (1 bis 4, zu uns hin größer; der Teppich ist so lang
   wie die Streifen und wächst von unten nach oben: unten an der Linie steht er fest, mit jeder Stufe kommt oben ein
-  Streifen dazu, das Auto steht immer gleich darüber, bei weniger Abstand also näher; in den ersten Bildern von 1.9.1
-  wuchs er vom Auto nach unten; seit 1.9.2 gleiten Teppich und Auto beim Umschalten in 360 ms weich zur neuen Stufe,
+  Streifen dazu; bis 1.9.7 stand das Auto immer gleich darüber, seit 1.9.8 nach seinem wirklichen Abstand und nur, wenn
+  eins erfasst ist (oben, „Fahrzeug davor“); in den ersten Bildern von 1.9.1
+  wuchs er vom Auto nach unten; seit 1.9.2 gleitet der Teppich beim Umschalten in 360 ms weich zur neuen Stufe,
   der nächste Streifen schiebt sich dabei über den oberen Rand herein; ohne Übergänge (Einstellung „Zeigerbewegung“
   direkt), beim ersten Zeigen und nach „LIM“ sofort); dahinter ein weicher dunkler Grund (aus mit „Hintergrund:
   keiner“). Darunter auf der Oberkante der Platte eine helle Linie mit kleinem Absatz wie bei BMW. Unterbrochen alles
@@ -981,9 +1030,8 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
   ist seit dem Nachbau gezeichnet wie BMWs Bild: von hinten und leicht von oben, helles Dach, dunkle Heckscheibe mit
   gespiegeltem Himmel und dritter Bremsleuchte, Rückleuchten in L-Form mit leuchtender Linie und rotem Schein,
   Glanzlinien, Kennzeichen, Reflektoren, Diffusor mit zwei Endrohren, Spiegel, Räder und Schatten. Effektebenen
-  `FS_ACC` (144 × 124 px, gezeichnet im Maß 120 × 104; Uniforms `u_bars`, `u_bc`, `u_pc`, `u_cc`, `u_cf`, `u_bg`) und
-  `FS_ACCLINE` (`u_lwh`, `u_lc`), eine Textebene („LIM“). Ob ein Fahrzeug davor erkannt ist, ändert am Bild nichts
-  mehr (das Auto steht wie bei BMW immer da; der Wert kam im Auto noch nie);
+  `FS_ACC` (144 × 124 px, gezeichnet im Maß 120 × 104; Uniforms `u_bars`, `u_bc`, `u_pc`, `u_cc`, `u_cf`, `u_bg`, `u_car`) und
+  `FS_ACCLINE` (`u_lwh`, `u_lc`), eine Textebene („LIM“);
 - **am Tacho der M-Anzeige** (`shader.js`, Uniform `u_acc` nur des Tachos, `accMark`): seit 1.9.1 ein grüner Strich wie
   bei BMW (vorher ein kleines Dreieck): vom Ring 20 px quer über das Band nach innen, 4,6 px dick, rund abgeschlossen,
   mit etwas Schein, grün / grau / weiß (Begrenzer); der Zeiger läuft darüber. BMW regelt auf das
@@ -1009,7 +1057,8 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
 Das Protokoll schreibt seit 1.8.7 kurze Namen mit dem Wunschtempo vorn und die Deutung dahinter, etwa
 `acc: {"v":120,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,…} = ACC aktiv 120, 2 Striche` (höchstens 280 Zeichen,
 passt ins QR-Log). Im Auto-Simulator: Karte „Abstandstempomat“ (regelt, unterbrochen, Begrenzer, aus; Wunschtempo
-±10, Abstandstaste wie im Auto: der Wert zählt herunter, die Striche 1, 2, 3, 4, 1 …; Fahrzeug davor).
+±10, Abstandstaste wie im Auto: der Wert zählt herunter, die Striche 1, 2, 3, 4, 1 …; Fahrzeug davor
+an/aus und sein Abstand in Metern, seit 1.9.8 mit den Werten, wie sie im Auto kamen).
 
 ## Im Auto noch ungetestet
 
@@ -1028,18 +1077,17 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
-- **1.9.7, Fahrzeug davor und Startanimation nebenbei:** ob `de.bmw.dass.GapVehicleAhead` Werte schickt („vorne:
-  nach 30 s … GapVehicleAhead da, Werte gap …, front …, ext …“) und wie sie sich bei einem Fahrzeug davor ändern
-  (am besten mit ACC hinter einem anderen Auto, dann ohne); was „vorne-suche“ zu `displayGapInformation` und den
-  Trägern von `ACC_WITH_TARGET_OBJECT` sagt. Erst damit kann die Anzeige das Fahrzeug davor zeigen. Wie lange die
-  Bilder der Startanimation im Auto brauchen („Startanimation vorab gerechnet (… Scheiben, längste … ms)“) und ob die
-  Animation beim ersten Mal ganz läuft.
-- **1.9.7, Karte oben und Anruf:** ob die Karte oben in BMWs Anzeige jetzt sauber aussieht (Comfort, „überall“: oben in
-  der Mitte eine gerade Kante, halb deckend bei y 113, ganz ab y 129). Ob das Auto einen
-  Anruf über `ConnectivityAggregator.aggregatedCallState` meldet und wie („zusatz: erstes … aggregatedCallState …“,
-  dann „telefon: klingelt“ / „Gespräch“ / „kein Anruf“): am besten angerufen werden, annehmen, kurz halten, auflegen;
-  was „telefon-suche“ zu den Werten des Zustands und zu Name und Nummer sagt. Ob BMWs eigene Anrufkarte im Kombi
-  daneben auftaucht. Der Ring beim Klingeln ist die erste Animation der App in Schleife (`loop` im Renderer).
+- **1.9.8, Auto nur bei erkanntem Fahrzeug:** ob das Auto über dem Tempo erscheint und verschwindet wie der Verkehr davor
+  (auch wenn die Messung flackert), ob es im eingestellten Abstand am Ende des Teppichs steht (Stufen 1, 2 und 4 sind
+  geschätzt), ob `x` über 50 m weiterzählt und ob „Ziel ja/nein“ im Protokoll dazu passt.
+- **1.9.8, gerade Kante und Anrufer:** ob die Karte oben in BMWs Anzeige jetzt sauber gerade endet (Comfort,
+  „überall“), ohne grauen Zipfel, Spalt oder Flecken unter der Linie, und ob „200“, „260“, „5“ und „6“ ganz zu lesen sind; ob
+  das etwas stärker verdeckte innere Ende des Zeigers oberhalb von etwa 180 km/h stört. Ob bei einem Anruf die Karte
+  kommt, mit Name und Nummer aus `VoiceCall`: am besten angerufen werden, annehmen, kurz halten, auflegen, dann das
+  QR-Log („telefon: …“). Ob BMWs eigene Anrufkarte im Kombi daneben auftaucht. Der Ring beim Klingeln ist die erste
+  Animation der App in Schleife (`loop` im Renderer).
+- **1.9.7, Startanimation nebenbei:** im QR-Log vom 16.12.2026 4,6 s in 61 Scheiben, die längste 215 ms. Ob dabei etwas
+  sichtbar ruckelt und ob die Animation beim ersten Mal ganz läuft. Die Einheiten von `GapVehicleAhead` (siehe oben).
 - **1.9.6, Solldruck und nebenbei gerechnet:** ob das Auto `statusTargetTyrePressure` unter diesem Namen hat (sonst
   im Log „this unit has no … statusTargetTyrePressure“, alles wie bisher) und welche Skala die App nimmt (Zeile
   „zusatz: Solldruck …“: sie muss zum Reifendruckschild in der Tür passen); wie lange das Rechnen nach dem Update im
@@ -1238,10 +1286,10 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder; seit 1.9.7 statt „acc-werte“ gezielt das Fahrzeug davor („vorne-suche“, `ahead`) und eine Zeile zum Feld des Solldrucks, dazu die Felder des Telefons („telefon-suche“, `phone`) |
-| `apps/m_cluster/ahead.js` | Fahrzeug davor (seit 1.9.7): Abo von `de.bmw.dass.GapVehicleAhead`, kurz ins Protokoll „vorne“ (erste Werte, Zustände bei Änderung, Zahlen mit Tempomat alle 5 s), nur zum Lernen |
+| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder; seit 1.9.7 statt „acc-werte“ gezielt das Fahrzeug davor („vorne-suche“, `ahead`) und eine Zeile zum Feld des Solldrucks, dazu die Felder des Telefons („telefon-suche“, `phone`); seit 1.9.8 nicht mehr aufgerufen (alles gefunden) |
+| `apps/m_cluster/ahead.js` | Fahrzeug davor (seit 1.9.7): Abo von `de.bmw.dass.GapVehicleAhead`, kurz ins Protokoll „vorne“ (erste Werte; mit Tempomat, wenn ein Fahrzeug kommt oder geht, sonst alle 15 s; höchstens 40 Zeilen); seit 1.9.8 gedeutet (`measure`) und als Platz des Autos über dem Digitaltempo (`placeOf`, `add`, `onPlace`) |
 | `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.4 = halber Wert, Wunschtempo `speedOf` seit 1.9.4 mit vertauschten Hälften) |
-| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel), seit 1.9.7 der Anruf (`callOf`, `callFeed`, `callNow`: Zustand, Name, Nummer, Dauer); Parser ohne Seiteneffekte |
+| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel), seit 1.9.7 der Anruf (`callOf`, `callFeed`, `callNow`: Zustand, Name, Nummer, Dauer), seit 1.9.8 der Anrufer aus `VoiceCall` (`voiceFeed`); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |
 | `kit/tools/m_cluster_covers.py` | erzeugt die Testbilder in `kit/tools/m_cluster_covers/` (eigene, abstrakt; für Tests und Simulator) |

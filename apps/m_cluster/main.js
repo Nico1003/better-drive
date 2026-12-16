@@ -54,10 +54,9 @@ const Ui = require('./ui');
 const { Info } = require('./info');
 const { Acc } = require('./acc');
 const { Ahead } = require('./ahead');
-const AccScan = require('./accscan');
 const Warm = require('./warm');
 
-const VERSION = '1.9.7';
+const VERSION = '1.9.8';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -217,14 +216,16 @@ function makeCore(host) {
     // Abstandstempomat (acc.js; Abo seit 1.8.6, Anzeige seit 1.8.7): immer, auch ohne Zusatzanzeigen (Marke am Tacho)
     const acc = new Acc({ log, signals: host.signals });
     acc.start();
-    // Fahrzeug davor (ahead.js, seit 1.9.7): GapVehicleAhead nur ins Protokoll, um zu lernen, welcher Wert es zeigt
-    new Ahead({ log, signals: host.signals, acc }).start();
+    // Fahrzeug davor (ahead.js, Protokoll seit 1.9.7, Anzeige seit 1.9.8): das Auto über dem Digitaltempo nur, wenn eins
+    // erfasst ist, näher oder weiter weg nach seinem Abstand
+    const ahead = new Ahead({ log, signals: host.signals, acc, speed: () => car.data().speed });
+    ahead.start();
     if (opts().widgets !== 'off') info.start();
     /** Werte der Zusatzanzeigen (cluster.js holt sie im eigenen Takt) */
     function extra() {
         const d = car.data();
         if (d.demo) return { info: info.data() };
-        return { speed: d.speed, rpm: d.rpm, torque: d.torque, oil: d.oil, coolant: d.coolant, info: info.data(), acc: acc.state() };
+        return { speed: d.speed, rpm: d.rpm, torque: d.torque, oil: d.oil, coolant: d.coolant, info: info.data(), acc: ahead.add(acc.state()) };
     }
 
     /* Ob das Kombi die M-Anzeige zeigt, und warum nicht; alone: nur die Waze-Karte in BMWs Anzeige (map "always") */
@@ -276,6 +277,7 @@ function makeCore(host) {
         oil: () => { const d = car.data(); return d.demo ? null : d.oil; } });
     // Tempomat geändert: Marke am Tacho und Zeile unter dem Digitaltempo gleich nachziehen (nicht erst im Takt)
     acc.onChange = () => kombi.accNow();
+    ahead.onPlace = (place) => kombi.carNow(place);
     // BC-Taste gedrückt oder neues Cover: die Infokarte gleich nachziehen (nicht erst im Takt)
     info.onUrgent = () => kombi.widgetsNow();
     // gleich verbinden und alles unsichtbar anlegen: der erste Wechsel in die M-Anzeige ist dann sofort da
@@ -345,19 +347,9 @@ function makeCore(host) {
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    // Katalog des Head Units (seit 1.8.4, nur Protokoll). Seit 1.9.0 kurz die Werte des Tempomaten (accscan.values, etwa
-    // displayGapInformation) und die Suche nach dem Solldruck der Reifen (accscan.tyres), ab 20 s nach dem Start. Seit
-    // 1.9.5 nur einmal je Katalog und im Stand (das Lesen hielt die App im Auto einige Sekunden an, bis 1.9.4 alle
-    // 30 min); alle 30 min kommen die gemerkten Zeilen wieder ins Protokoll: das QR-Log nimmt nur dessen Ende. Seit
-    // 1.9.7 gezielt das Fahrzeug davor (accscan.ahead, "vorne-suche"), eine Zeile zum Feld des Solldrucks und die Felder
-    // des Telefons (accscan.phone, "telefon-suche": Kodierung des Anrufs, Name und Nummer des Anrufers)
-    {
-        let found = null;
-        const store = host.dataDir ? require('path').join(host.dataDir, 'katalog_suche.json') : null;
-        const t = setTimeout(() => AccScan.searchOnce(log, { store, ready: () => !(car.data().speed > 3) }, (lines) => { found = lines; }), 20000);
-        if (t && t.unref) t.unref();
-        const iv = setInterval(() => { if (found) found.forEach((l) => log.info(l)); }, AccScan.SEARCH_MS); if (iv && iv.unref) iv.unref();
-    }
+    // Die Suche im Katalog des Head Units (accscan.js, 1.8.4 bis 1.9.7) läuft seit 1.9.8 nicht mehr: Tempomat, Solldruck,
+    // Fahrzeug davor und Anrufer sind gefunden, und ihre Zeilen füllten das QR-Log (im Log vom 16.12.2026 ein Viertel). Für die
+    // nächste offene Frage: AccScan.searchOnce(log, { store, ready }) etwa 20 s nach dem Start, im Stand
     return { car, kombi, state, opts, snapshot, extra, info, acc, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }
 

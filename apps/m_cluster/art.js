@@ -392,20 +392,20 @@ function backMask(opts) { return mapMasks(opts).back; }
  * Tasche unten in der Mitte von 1.8.5 ist seit 1.8.6 wieder weg, im Auto gewünscht). Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
  * Raster wie mapMask (über Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset,
  * wenn die Ansicht wechselt.
- * Seit 1.9.7 oben in der Mitte gerade (im Auto sah die Karte dort abgeschnitten aus; auf einem Bild aus dem Simulator
- * als gerader Strich gewünscht, etwa y 116 von x 724 bis 1186): bis 1.9.6 lief die obere Linie als flache Kuppel über
- * die ganze Breite (BMW.top + BMW.topRise * (Abstand zur Mitte / span)^2), in der Mitte am höchsten. Jetzt zwischen den
- * oberen Enden von BMWs Ringen waagrecht, auf der Höhe, die sie bis dahin 240 px neben der Mitte hatte (Beginn y 90,8,
- * halb y 112,8, deckend y 134,8): der Abstand zur Mitte zählt dort bis BMW.flatIn px als (flatIn + flatOut) / 2, bis
- * flatOut geht er quadratisch, ohne Knick, in den echten über. Ab flatOut (unter BMWs obersten Ziffern "330" und "6"
- * und weiter außen) genau wie bisher. Ein kurz gebauter Bogen nach oben (Karte in der Mitte höher, Emblem dafür
- * höher) war im Auto nicht gewünscht. */
-const BMW = { mid: 960, feather: 130, ease: 1.6, vfeather: 44, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, flatIn: 200, flatOut: 280 };
-/** Abstand zur Mitte für die obere Linie: bis flatIn fest (dort waagrecht), bis flatOut weich (stetig, ohne Knick) zum echten */
-function flatAx(ax) {
-    const i = BMW.flatIn, o = BMW.flatOut, m = (i + o) / 2;
-    return ax >= o ? ax : ax <= i ? m : m + (ax - i) * (ax - i) / (2 * (o - i));
-}
+ * Oben gerade (seit 1.9.7 in der Mitte, seit 1.9.8 bis an BMWs Flächen): bis 1.9.6 lief die obere Linie als flache
+ * Kuppel über die ganze Breite (BMW.top + BMW.topRise * (Abstand zur Mitte / span)^2, Saum BMW.vfeather). Im Auto
+ * (Comfort, Foto 16.12.2026, auf Bildschirmpunkte umgerechnet) blieben damit neben der Mitte Fehler: BMWs graue Fläche
+ * innen an jedem Ring endet oben schräg bei x 670 / 1250 (y 88-106), ihre Unterkante fällt bis x 550 / 1370 auf y 122
+ * und knickt dort steil nach unten; darunter ist BMWs Anzeige schwarz. Diese Kante lag genau in unserem langen Saum
+ * (oben 44 px, seitlich 130 px) und schien durch: grauer Stummel, schwarzer Spalt, Schatten. Jetzt bis BMW.flat px von
+ * der Mitte waagrecht (Beginn y 103, halb y 113, deckend y 123, gleich unter dem Ende der Fläche) und seitlich dort
+ * schon nach BMW.featherTop px deckend, so dass die Kante der Fläche unter der Karte liegt; der Saum fällt in BMWs
+ * Schwarz (Mitte) bzw. ganz in die gleichmäßig graue Fläche (außen). Von flat bis BMW.round geht es weich (smoothstep)
+ * in Linie und Saum von bisher über; ab round (Zeiger und Ziffern an den Ringen) ist alles wie bis 1.9.6. Höher darf
+ * die Linie nicht: "260", "200", "6" und "5" reichen bis y 104 / 117 / 104 / 120, BMWs blaues Motorsymbol (x 1217-1267)
+ * bis y 115, das Emblem bis y 94. Dafür deckt die Karte dort etwas mehr vom inneren Ende der Zeiger (etwa ab 180 km/h). */
+const BMW = { mid: 960, feather: 130, ease: 1.6, vfeather: 44, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560,
+    flat: 400, round: 520, flatTop: 103, flatFeather: 20, featherTop: 60, digit: [385, 415, 480, 520, 10] };
 /** halbe Breite der Randlinie und Faktor waagrechter -> senkrechter Abstand je Bildschirmhöhe (Zahlen von Cockpit+) */
 function bmwEdge(y) {
     if (y <= 360) {
@@ -418,10 +418,16 @@ function bmwEdge(y) {
 /** Deckkraft der Karte in BMWs Anzeige (0..1) am Bildschirmpunkt sx, sy */
 function bmwAt(sx, sy) {
     const ax = Math.abs(sx - BMW.mid), e = bmwEdge(sy), fv = BMW.vfeather;
-    const tt = Math.min(flatAx(ax) / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
-    // seitlich: Anteil des Saums innen an der Randlinie (senkrecht zu ihr gemessen), ausklingend
-    const ts = Math.max(0, Math.min(1, (e[0] - ax) * e[1] / BMW.feather)), side = 1 - Math.pow(1 - ts, BMW.ease);
-    const top = smooth(0, fv, sy - (BMW.top + BMW.topRise * tt * tt)), bot = smooth(0, fv, BMW.bottom - BMW.bottomFall * tb * tb - sy);
+    const tt = Math.min(ax / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
+    // oben: innen (w 0) die gerade Linie mit kurzem Saum, außen (w 1) die gebogene mit langem
+    const w = smooth(BMW.flat, BMW.round, ax), mix = (a, b) => a + (b - a) * w;
+    // unter "200" und "5" (385 bis 520 px neben der Mitte) beginnt sie tiefer, die Ziffern bleiben ganz
+    const dg = BMW.digit, low = dg[4] * smooth(dg[0], dg[1], ax) * (1 - smooth(dg[2], dg[3], ax));
+    const y0 = mix(BMW.flatTop, BMW.top + BMW.topRise * tt * tt) + low, y1 = mix(BMW.flatTop + BMW.flatFeather, BMW.top + BMW.topRise * tt * tt + fv);
+    // seitlich: Anteil des Saums innen an der Randlinie (senkrecht zu ihr gemessen), ausklingend; in der unteren Hälfte
+    // überall der lange Saum
+    const ts = Math.max(0, Math.min(1, (e[0] - ax) * e[1] / (sy < 360 ? mix(BMW.featherTop, BMW.feather) : BMW.feather))), side = 1 - Math.pow(1 - ts, BMW.ease);
+    const top = smooth(y0, y1, sy), bot = smooth(0, fv, BMW.bottom - BMW.bottomFall * tb * tb - sy);
     const c = side * top * bot;
     return c <= 0.002 ? 0 : c;
 }

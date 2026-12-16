@@ -1930,49 +1930,84 @@ check('Suche nach dem Fahrzeug davor (seit 1.9.7): Werte von displayGapInformati
     // die Suche hat eine neue Fassung: läuft im Auto einmal neu
     assert(/^[0-9a-f]{8,}$/.test(A.PRINT), A.PRINT);
 });
-check('Fahrzeug davor im Protokoll (seit 1.9.7): GapVehicleAhead abonniert, erste Werte, Zustände bei Änderung, Zahlen nur mit Tempomat alle 5 s, begrenzt', () => {
+check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.2026 gedeutet, Platz nach Abstand in Sekunden, kurz gehalten, Protokoll kurz', () => {
     const Ah = require(path.join(APP, 'ahead'));
     const b = Ah.brief({ cRCDataFrontVehicle: 3, aLIVDataFrontVehicle: 4, frontVehicleObjectID: 7, frontVehicleGapX: 250, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE' });
-    assert.deepStrictEqual(b.all, { id: 7, x: 250, q: 'EVENT_DATA_AVAILABLE' });
-    assert.strictEqual(b.state, '{"q":"EVENT_DATA_AVAILABLE"}'); assert.strictEqual(b.nums, '{"x":250}');
-    const logs = [], clk = { t: 1000 }, w = {};
-    let accSt = null;
-    const acc = { state: () => accSt, v: { displayGapInformation: 'KEINE_ANZEIGE_DER_AI' } };
+    assert.deepStrictEqual(b, { id: 7, x: 250, q: 'EVENT_DATA_AVAILABLE' });
+    // genau so im Auto: kein Fahrzeug; Fahrzeug 24,7 m; Fahrzeug weiter, als gap zählt
+    const G0 = { mess: 'KEIN_ELEMENT_GEMESSEN', gap: 253, typ: 'SIGNAL_UNGUELTIG' }, F0 = { id: 253, x: 4093 }, G = (gap) => ({ mess: 'ELEMENT__GEMESSEN', gap });
+    const M = (g, f) => { const m = Ah.measure(g, f); return [m.on, m.d === null ? null : Math.round(m.d * 10) / 10, m.far]; };
+    assert.deepStrictEqual(M(G0, F0), [false, null, false]);
+    assert.deepStrictEqual(M(G(124), { id: 27, x: 247 }), [true, 24.7, false]);
+    assert.deepStrictEqual(M(G(124), null), [true, 24.8, false], 'ohne x nicht aus gap');
+    assert.deepStrictEqual(M(G(252), { id: 16, x: 832 }), [true, 83.2, false], 'x jenseits von 50 m nicht genommen');
+    assert.deepStrictEqual(M(G(252), { id: 16, x: 504 }), [true, 50.4, true], 'x am Anschlag als genauer Abstand');
+    assert.deepStrictEqual(M(G(252), F0), [true, 50.4, true]);
+    assert.deepStrictEqual(M(G(253), F0), [true, null, false], 'erfasst, ohne Abstand');
+    assert.deepStrictEqual(M(G0, { id: 27, x: 247 }), [false, null, false], 'die Messung gilt zuerst');
+    assert.deepStrictEqual(M(null, { id: 27, x: 247 }), [true, 24.7, false]); assert.deepStrictEqual(M(null, F0), [false, null, false]);
+    assert.deepStrictEqual(M({ mess: 1, gap: 100 }, null), [true, 20, false], 'Messung als Zahl'); assert.deepStrictEqual(M({ mess: 0, gap: 253 }, null), [false, null, false]);
+    // Platz: je Stufe genau ihr Abstand, näher kleiner, weiter größer, ohne Sprung, begrenzt
+    [0, 20, 33, 60, 100, 130].forEach((v) => {
+        const D = Ah.GAP_S.map((t) => Ah.GAP_0 + t * Math.max(2, v / 3.6));
+        D.forEach((d, i) => assert(Math.abs(Ah.placeOf(d, v) - (i + 1)) < 1e-9, 'Stufe ' + (i + 1) + ' bei ' + v + ' km/h: ' + Ah.placeOf(d, v)));
+        let last = Ah.PLACE_MIN;
+        for (let d = 0.5; d < 250; d += 0.25) { const q = Ah.placeOf(d, v); assert(q >= last && q - last < 0.35 && q >= Ah.PLACE_MIN && q <= Ah.PLACE_MAX, 'Platz bei ' + [d, v] + ': ' + last + ' -> ' + q); last = q; }
+        assert.strictEqual(last, Ah.PLACE_MAX);
+    });
+    // im Auto mit ACC auf Stufe 3 (14 Werte, Auto davor 9 m/s): das Auto steht dann im Mittel am Ende der 3 Streifen
+    const q3 = [247, 226, 212, 217, 222, 224, 217, 202, 201, 217, 216, 208, 220, 207].map((x) => Ah.placeOf(x / 10, 33)).reduce((s1, x) => s1 + x, 0) / 14;
+    assert(q3 > 2.8 && q3 < 3.3, 'Stufe 3 aus dem Log: ' + q3);
+    // Klasse: abonniert, Zustand, kurz gehalten, veraltet
+    const logs = [], clk = { t: 1000 }, w = {}, places = [];
+    let accSt = null, kmh = 33;
+    const acc = { state: () => accSt };
     const signals = { watch: (iface, inst, h) => { w.iface = iface; w.inst = inst; w.h = h; return Promise.resolve({ available: true }); } };
-    const a = new Ah.Ahead({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, signals, acc, clock: () => clk.t });
+    const A3 = { mode: 'acc', active: true, speed: 38, bars: 3, target: true };
+    const a = new Ah.Ahead({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, signals, acc, speed: () => kmh, clock: () => clk.t });
+    a.onPlace = (q) => places.push(q);
     a.start();
     assert.strictEqual(w.iface, 'de.bmw.dass.GapVehicleAhead'); assert.strictEqual(w.inst, '1');
     assert.deepStrictEqual(Object.keys(w.h).sort(), ['DataFrontVehicle', 'DataFrontVehicleExtended', 'GapVehicleDrivingAhead']);
-    const front = (x, ms) => { clk.t += ms || 0; w.h.DataFrontVehicle(Object.assign({ cRCDataFrontVehicle: clk.t % 256, frontVehicleObjectID: 0, frontVehicleGapX: 0, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_NOT_AVAILABLE' }, x)); };
-    const seen = { frontVehicleObjectID: 9, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE' };
-    front({});
-    assert.deepStrictEqual(logs, ['vorne: erstes front {"id":0,"x":0,"q":"EVENT_DATA_NOT_AVAILABLE"} | ACC aus, ai KEINE_ANZEIGE_DER_AI']);
-    front({}, 100); front({ frontVehicleGapX: 300 }, 6000);                 // gleich, nur die Prüfsumme anders; Zahl ohne Tempomat
-    assert.strictEqual(logs.length, 1, logs.join(' | '));
-    front(Object.assign({ frontVehicleGapX: 310 }, seen), 100);              // Zustand neu: gleich
-    assert.strictEqual(logs[1], 'vorne: front {"id":9,"x":310,"q":"EVENT_DATA_AVAILABLE"} | ACC aus, ai KEINE_ANZEIGE_DER_AI');
-    accSt = { mode: 'acc', active: true };
-    front(Object.assign({ frontVehicleGapX: 320 }, seen), 1000);             // mit Tempomat, aber erst 1 s her
-    assert.strictEqual(logs.length, 2, logs.join(' | '));
-    front(Object.assign({ frontVehicleGapX: 330 }, seen), 4100);             // 5,1 s her
-    assert.strictEqual(logs[2], 'vorne: front {"id":9,"x":330,"q":"EVENT_DATA_AVAILABLE"} | ACC an, ai KEINE_ANZEIGE_DER_AI');
-    front(Object.assign({}, seen, { frontVehicleGapX: 330, frontVehicleObjectID: 11 }), 6000);   // nur die ID: keine Zeile
-    assert.strictEqual(logs.length, 3, logs.join(' | '));
-    // die anderen Felder eigen; lange Werte gekürzt; höchstens MAX_LOG Zeilen
-    w.h.GapVehicleDrivingAhead({ statusMeasurementVehicleDrivingAhead: 1, gapVehicleDrivingAhead: 40, big: 'x'.repeat(1000) });
-    assert(/^vorne: erstes gap \{"mess":1,"gap":40,"big":"x+…$/.test(logs[3]) && logs[3].length <= 280, logs[3]);
-    for (let i = 0; i < 300; i++) w.h.DataFrontVehicleExtended({ frontVehicleExtendedObjectType: i % 2 ? 'TRUCK_BUS_VAN' : 'CAR_WITH_OR_WITHOUT_TRAILER' });
-    assert.strictEqual(logs.length, Ah.MAX_LOG, 'nicht begrenzt: ' + logs.length);
-    assert(logs.every((l) => /^vorne: /.test(l) && l.length <= 280));
-    assert.strictEqual(a.n.DataFrontVehicleExtended, 300, 'Werte nicht gezählt');
-    // ohne Tempomat-Objekt und mit kaputtem Wert: wirft nicht
-    const b2 = new Ah.Ahead({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, signals, acc: null });
-    b2.start(); w.h.DataFrontVehicle(null); w.h.GapVehicleDrivingAhead(5);
-    assert(/^vorne: erstes front null \| ACC aus$/.test(logs[logs.length - 2]), logs.slice(-2).join(' | '));
-    // app.json: optional, drei Felder nur mit Benachrichtigung; main.js startet es mit dem Tempomaten
-    const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), s = app.signals['de.bmw.dass.GapVehicleAhead'];
-    assert(s && s._optional && s.GapVehicleDrivingAhead === 's' && s.DataFrontVehicle === 's' && s.DataFrontVehicleExtended === 's', JSON.stringify(s));
-    assert(/new Ahead\(\{ log, signals: host\.signals, acc \}\)\.start\(\)/.test(fs.readFileSync(path.join(APP, 'main.js'), 'utf8')), 'main.js startet es nicht');
+    // noch kein Wert: FASuS entscheidet (Bit 4), das Auto dann am Ende des Teppichs; Begrenzer und aus bleiben
+    assert.strictEqual(a.state(), null);
+    assert.strictEqual(a.add(A3).car, 3); assert.strictEqual(a.add(Object.assign({}, A3, { target: false })).car, null);
+    assert.strictEqual(a.add(null), null); assert.strictEqual(a.add({ mode: 'lim', active: true, speed: 80, bars: 0, target: false }).car, undefined);
+    const send = (d, ms) => {
+        clk.t += ms === undefined ? 60 : ms;
+        w.h.DataFrontVehicle({ cRCDataFrontVehicle: clk.t % 256, frontVehicleObjectID: d ? 27 : 253, frontVehicleGapX: d ? Math.round(d * 10) : 4093 });
+        w.h.GapVehicleDrivingAhead({ statusMeasurementVehicleDrivingAhead: d ? 'ELEMENT__GEMESSEN' : 'KEIN_ELEMENT_GEMESSEN', gapVehicleDrivingAhead: d ? Math.min(252, Math.round(d * 5)) : 253 });
+    };
+    send(0); assert.strictEqual(a.state().on, false); assert.strictEqual(a.add(A3).car, null, 'Schnittstelle sagt keins, FASuS zählt nicht');
+    send(24.7); assert(Math.abs(a.add(A3).car - 3.73) < 0.02, String(a.add(A3).car)); assert.strictEqual(A3.car, undefined, 'Zustand von acc.js verändert');
+    send(0, 100); assert(a.add(A3).car > 3, 'kurz verloren: schon weg'); send(0, Ah.HOLD_MS + 50); assert.strictEqual(a.add(A3).car, null, 'zu lange gehalten');
+    send(20); clk.t += Ah.FRESH_MS + 1; assert.strictEqual(a.state(), null, 'veraltet'); assert.strictEqual(a.add(A3).car, 3);
+    // "weiter als 50 m" auf der Autobahn: nie näher als das Ende des Teppichs
+    kmh = 108; clk.t += 60; w.h.GapVehicleDrivingAhead({ statusMeasurementVehicleDrivingAhead: 'ELEMENT__GEMESSEN', gapVehicleDrivingAhead: 252 });
+    assert(Ah.placeOf(50.4, 108) < 2.5); assert.strictEqual(a.add(A3).car, 3);
+    // Protokoll: ohne Tempomat nur der erste Wert jedes Felds
+    w.h.DataFrontVehicleExtended({ frontVehicleExtendedObjectID: 27, frontVehicleExtendedWidth: 16 });
+    assert.deepStrictEqual(logs.map((l) => l.replace(/\{.*/, '')), ['vorne: erstes front ', 'vorne: erstes gap ', 'vorne: erstes ext '], logs.join(' | ')); assert.strictEqual(places.length, 0, 'Bild ohne Tempomat');
+    // mit Tempomat: kommt, geht, sonst höchstens alle SAMPLE_MS; der Platz fürs Bild öfter, aber nicht jede Meldung
+    accSt = A3; kmh = 35; logs.length = 0;
+    for (let i = 0; i < 50; i++) send(24.7);
+    assert.strictEqual(logs.length, 1, logs.join(' | ')); assert.strictEqual(logs[0], 'vorne: 24,7 m, Platz 3,5 (gap 124, x 247) | ACC an, 3 Striche, Ziel ja, 35 km/h');
+    assert(places.length >= 15 && places.length <= 20, 'Platz ' + places.length + ' mal in 3 s');
+    for (let t = 0; t < Ah.SAMPLE_MS; t += 500) send(30, 500);
+    assert.strictEqual(logs.length, 2); for (let i = 0; i < 4; i++) send(0, 300);
+    assert.strictEqual(logs[2], 'vorne: kein Fahrzeug (gap 253, x 4093) | ACC an, 3 Striche, Ziel ja, 35 km/h'); assert.strictEqual(places[places.length - 1], null);
+    for (let i = 0; i < 400; i++) send(i % 2 ? 40 : 0, 1000);
+    assert(a.lines === Ah.MAX_LOG && logs.length === Ah.MAX_LOG - 3, 'nicht begrenzt: ' + logs.length);
+    assert(logs.every((l) => /^vorne: /.test(l) && l.length <= 120), logs.filter((l) => l.length > 120).join(' | '));
+    // kaputte Werte, kein Tempomat-Objekt: wirft nicht
+    const l2 = [], b2 = new Ah.Ahead({ log: { info: (m) => l2.push(m), warn: (m) => l2.push('W ' + m) }, signals, acc: null });
+    b2.start(); w.h.DataFrontVehicle(null); w.h.GapVehicleDrivingAhead(5); w.h.GapVehicleDrivingAhead({ big: 'x'.repeat(1000) });
+    assert.deepStrictEqual(l2, ['vorne: erstes front null', 'vorne: erstes gap 5']);
+    // app.json: optional, drei Felder nur mit Benachrichtigung; main.js gibt den Platz an die Zusatzanzeigen
+    const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), sg = app.signals['de.bmw.dass.GapVehicleAhead'];
+    assert(sg && sg._optional && sg.GapVehicleDrivingAhead === 's' && sg.DataFrontVehicle === 's' && sg.DataFrontVehicleExtended === 's', JSON.stringify(sg));
+    const ms = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
+    assert(/acc: ahead\.add\(acc\.state\(\)\)/.test(ms) && /ahead\.onPlace = \(place\) => kombi\.carNow\(place\)/.test(ms) && /ahead\.start\(\)/.test(ms), 'main.js reicht es nicht weiter');
 });
 check('Telefon im Katalog (seit 1.9.7): Felder von ConnectivityAggregator mit Typen, Werten und Teilen, andere Schnittstellen der Telefonie, kurz', () => {
     const A = require(path.join(APP, 'accscan'));
@@ -2011,8 +2046,9 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     assert.deepStrictEqual(Info.callOf({ state: 2, nameState: 'X', callType: 'Y' }), { state: 'active', name: '', number: '' });
     // abonniert mit start() (Instanz 1); erst nach dem ersten Klingeln ein Anruf
     const h = {}, inst = {}, clk = { t: 5e6 }, il = [];
-    const signals = { watch: (iface, i, hs) => { h[iface] = hs; inst[iface] = i; return Promise.resolve({ available: true }); } };
-    const info = new Info.Info({ log: { info: (m) => il.push(m), warn() {} }, signals, clock: () => clk.t });
+    const voice = {};
+    const signals = { watch: (iface, i, hs) => { if (iface === Info.IF.voice) voice[i] = hs; else { h[iface] = hs; inst[iface] = i; } return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info: (m) => il.push(m), warn: (m) => il.push('WARN ' + m) }, signals, clock: () => clk.t });
     let urgent = 0; info.onUrgent = () => urgent++;
     info.start();
     assert.strictEqual(inst[Info.IF.tel], '1');
@@ -2036,10 +2072,10 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, Gespräch 71 s');
     clk.t += Info.CALL_END_MS - 10; assert(call() && call().state === 'ended');
     clk.t += 20; assert.strictEqual(call(), null, 'beendet zu lange');
-    // neuer Anruf mit Name, die Nummer kommt nach: neu gezählt, Name und Nummer im Protokoll
+    // neuer Anruf mit Name, die Nummer kommt nach: neu gezählt; im Protokoll nur, dass es einen Namen gibt
     feed({ aggregatedCallState: 'INCOMING', callerName: 'Anna Schmidt' });
     assert.deepStrictEqual(call(), { state: 'ringing', name: 'Anna Schmidt', number: '', ms: null });
-    assert.strictEqual(il[il.length - 1], 'telefon: klingelt (Anna Schmidt)');
+    assert.strictEqual(il[il.length - 1], 'telefon: klingelt (mit Name)');
     const u = urgent; feed({ aggregatedCallState: 'INCOMING', callerName: 'Anna Schmidt', number: '0171 2' });
     assert.strictEqual(call().number, '0171 2'); assert.strictEqual(urgent, u + 1, 'Nummer nicht eilig');
     // nicht angenommen: gleich weg (kein "beendet" ohne Gespräch)
@@ -2052,8 +2088,35 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     clk.t += 3 * Info.CALL_STALE_MS; assert.strictEqual(call().ms, 3 * Info.CALL_STALE_MS);
     // unlesbar: ins Protokoll, Zustand bleibt
     feed('Quatsch'); assert(/^zusatz: Anruf nicht lesbar: /.test(il[il.length - 1])); assert.strictEqual(call().state, 'active');
+    feed('DISCONNECTED'); clk.t += 60000;
+    // Name und Nummer aus VoiceCall (seit 1.9.8, Felder aus dem QR-Log vom 16.12.2026): Instanzen Call1..Call3
+    assert.deepStrictEqual(Object.keys(voice), Info.VOICES); assert.deepStrictEqual(Object.keys(voice.Call1), ['name', 'number']);
+    [['Anna', 'Anna'], [Buffer.from('Jörg', 'utf8'), 'Jörg'], [{ value: ' Eva\u0000 ' }, 'Eva'], [{ len: 3, data: { text: 'Max' } }, 'Max'], [7, ''], [null, ''], [undefined, ''], [{}, '']]
+        .forEach((q) => assert.strictEqual(Info.textOf(q[0], 60), q[1], JSON.stringify(q[0])));
+    const n1 = il.length; voice.Call1.name(''); voice.Call1.number(''); assert.strictEqual(il.length, n1, 'leere Felder im Protokoll'); assert.strictEqual(call(), null);
+    // der Name kommt kurz nach dem Klingeln: gleich auf der Karte
+    feed('INCOMING'); assert.deepStrictEqual(call(), { state: 'ringing', name: '', number: '', ms: null });
+    let u2 = urgent; clk.t += 200; voice.Call1.number('+49 171 2345678'); assert.strictEqual(call().number, '+49 171 2345678');
+    clk.t += 10; voice.Call1.name('Anna Schmidt'); assert.strictEqual(call().name, 'Anna Schmidt'); assert.strictEqual(urgent, u2 + 2, 'Anrufer nicht eilig');
+    feed('CONNECTED'); clk.t += 5000;
+    // ein zweiter klingelt an (andere Instanz), der Zustand bleibt "Gespräch": weiter der Gesprächspartner
+    voice.Call2.name('Bernd'); assert.deepStrictEqual(call(), { state: 'active', name: 'Anna Schmidt', number: '+49 171 2345678', ms: 5000 });
+    voice.Call2.name('');
+    // BMW leert die Felder vor dem Auflegen: der Name bleibt bis zum Ende stehen
+    voice.Call1.name(''); voice.Call1.number(''); assert.strictEqual(call().name, 'Anna Schmidt');
+    feed('DISCONNECTED'); assert.deepStrictEqual([call().state, call().name], ['ended', 'Anna Schmidt']);
+    clk.t += 60000;
+    // der Name ist schon da, wenn es klingelt; danach ein Anruf ohne Namen: nicht der alte
+    voice.Call1.name('Clara'); feed('INCOMING'); assert.strictEqual(call().name, 'Clara'); feed('DISCONNECTED'); clk.t += 60000;
+    feed('INCOMING'); clk.t += 100; voice.Call1.name(''); voice.Call1.number('0171 9'); assert.deepStrictEqual([call().name, call().number], ['', '0171 9'], 'alter Name bei neuem Anrufer');
+    feed('DISCONNECTED');
+    // im Protokoll nie Name oder Nummer, nur dass sie kommen
+    const vl = il.filter((l) => /VoiceCall/.test(l));
+    assert.deepStrictEqual(vl, ['telefon: VoiceCall Call1 meldet eine Nummer (15 Zeichen, Text)', 'telefon: VoiceCall Call1 meldet einen Namen (12 Zeichen, Text)'], vl.join(' | '));
+    assert(!il.some((l) => /Clara|Bernd|0171 9|2345678/.test(l)) && !il.some((l) => /^WARN/.test(l)), il.join(' | '));
     // im Manifest, optional
-    const man = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).signals[Info.IF.tel];
+    const sg = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).signals, mv = sg[Info.IF.voice], man = sg[Info.IF.tel];
+    assert(mv && mv._optional && mv.name === 'rs' && mv.number === 'rs', 'app.json: ' + JSON.stringify(mv));
     assert(man && man._optional && man.aggregatedCallState === 'rs', 'app.json: ' + JSON.stringify(man));
 });
 check('Anrufkarte (seit 1.9.7): vor jeder Karte (auch vor der BC-Taste), Knopf mit Ring beim Klingeln, Name, Zustand, Dauer; danach zurück', () => {
@@ -2172,12 +2235,9 @@ check('Suche nach Solldruck der Reifen (seit 1.9.0): ganze Schnittstelle TPMS mi
     const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
     A.run(lg, { mode: 'tyres', readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
     assert(lines.length && lines.every((l) => l.indexOf('reifen-suche: ') === 0), lines.join(' | '));
-    // die App sucht seit 1.9.0 beides (Werte des Tempomaten, Reifen); seit 1.9.5 einmal (searchOnce) und wiederholt alle
-    // 30 min nur die gemerkten Zeilen (das Lesen hielt die App im Auto einige Sekunden an)
+    // seit 1.9.8 sucht die App nicht mehr (alles gefunden, die Zeilen füllten das QR-Log); accscan.js bleibt für die nächste Frage
     const mainSrc = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
-    assert(/setTimeout\(\(\) => AccScan\.searchOnce\(log, \{ store, ready: /.test(mainSrc), 'main.js sucht nicht einmal');
-    assert(/setInterval\(\(\) => \{ if \(found\) found\.forEach\(\(l\) => log\.info\(l\)\); \}, AccScan\.SEARCH_MS\)/.test(mainSrc), 'main.js wiederholt die Zeilen nicht');
-    assert(!/AccScan\.run\(/.test(mainSrc), 'main.js liest den Katalog noch wiederholt');
+    assert(!/require\('\.\/accscan'\)/.test(mainSrc) && !/AccScan\.(run|searchOnce)\([^)]*\)[;,]/.test(mainSrc.replace(/\/\/.*/g, '')), 'main.js sucht noch im Katalog');
     assert.strictEqual(A.SEARCH_MS, 30 * 60 * 1000);
 });
 check('Katalog nur einmal durchsucht (seit 1.9.5): Ergebnis im Datenordner, gültig für denselben Katalog, nur im Stand', () => {
@@ -2283,7 +2343,9 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Logs 1.8.6
     assert.strictEqual(A.decode(car({ valueRequestSpeed: { value: A.swapSpeed(110), unit: 'KMH' } })).speed, 110);
     assert.strictEqual(A.decode(car({ valueRequestSpeed: { alive: 3, x: A.swapSpeed(90) } })).speed, 90);
     assert.strictEqual(A.decode(car({ valueRequestSpeed: { a: 90, b: 100 } })).speed, null);
-    // Fahrzeug davor: jeder Wert außer KEINE…/SIGNAL_UNBEFUELLT/RESERVIERT… (im Auto noch nicht gesehen)
+    // Fahrzeug davor: Bit 4 in displayXCC (QR-Log 16.12.2026: 60 und 2108 hinter einem Auto, 56 und 2104 ohne); dazu weiter
+    // displayGapInformation, jeder Wert außer KEINE…/SIGNAL_UNBEFUELLT/RESERVIERT… (im Auto noch nicht gesehen)
+    assert.deepStrictEqual([56, 60, 2104, 2108, 48].map((x) => A.decode(car({ displayXCC: x })).target), [false, true, false, true, false]);
     assert.strictEqual(A.decode(car({ displayGapInformation: 'ANZEIGE_DER_AI' })).target, true);
     ['KEINE_ANZEIGE_DER_AI', 'SIGNAL_UNBEFUELLT', 'RESERVIERT_FEHLER', ''].forEach((g) => assert.strictEqual(A.decode(car({ displayGapInformation: g })).target, false, g));
     // Protokoll: kurze Namen, Wunschtempo vorn, gedeutet; passt ins QR-Log (300 Zeichen mit Uhrzeit)
@@ -2313,9 +2375,10 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Logs 1.8.6
     assert(last.length <= A.LINE && / = ACC aktiv 120, 3 Striche$/.test(last) && /…/.test(last), last);
     assert(!logs.some((l) => /^W /.test(l)), logs.join(' | '));
 });
-check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streifen, Linie über dem Tempo, grau, LIM (das Wunschtempo am Tacho)', () => {
+const Ahd = require(path.join(APP, 'ahead'));
+check('Abstandstempomat wie BMW (seit 1.9.1, Auto nur bei erfasstem Fahrzeug seit 1.9.8): silbernes Auto, Teppich mit Streifen, Linie über dem Tempo, grau, LIM (das Wunschtempo am Tacho)', () => {
     const clk = { t: 9e6 };
-    const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false };
+    const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false, car: 3 };
     const x = { speed: 117, info: {}, acc: ACC };
     const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'off', wPlate: 'soft', smooth: 'direct' };
     const { k } = kombiWith(wo, clk, { extra: () => x });
@@ -2332,7 +2395,7 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
     assert(st.acc && st.acc.icon && k.wg.vis.accLine, 'kein Tempomat: ' + JSON.stringify(st));
     assert.strictEqual(st.texts.accLim, undefined);
     assert.strictEqual(uni('u_bars')[0], 3); assert.deepStrictEqual(uni('u_bc'), Wg.ACC_COL.bar); assert.deepStrictEqual(uni('u_pc'), Wg.ACC_COL.pad);
-    assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car); assert.strictEqual(uni('u_cf')[0], 1); assert.strictEqual(uni('u_bg')[0], 0.7);
+    assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car); assert.strictEqual(uni('u_cf')[0], 1); assert.strictEqual(uni('u_car')[0], 3); assert.strictEqual(uni('u_bg')[0], 0.7);
     assert.deepStrictEqual(uni('u_lc', fxL), Wg.ACC_COL.line);
     // Lage: Auto über den Ziffern, die Linie auf der Oberkante der Platte; die Platte wächst nicht mehr; nichts in Wazes Streifen, in freien Zonen oder außerhalb des Kartenfensters (alle Einpassungen)
     // seit 1.9.4 mit Tempomat das kleine Tempo (ohne ihn groß an BMWs Stelle)
@@ -2355,22 +2418,26 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
         });
         // das Bild: Dach, Spiegel, Räder und der breiteste Teppich (Maß ACC_DRAW, das Auto 1,2-fach um 60/26) im Fenster,
         // mit 4 px Rand; die Ecken des Rechtecks sind durchsichtig
-        // (seit dem Nachbessern von 1.9.1 rückt das Auto bei weniger Streifen mit dem Teppich nach unten: alle Stufen)
+        // (seit 1.9.8 steht das Auto an seinem eigenen Platz: alle von ganz nah bis ganz fern)
         const kx = I.w / Wg.ACC_DRAW.w, ky = I.h / Wg.ACC_DRAW.h, barTop = (i) => 53 + i * (10.5 + 0.5 * i);
         const pts = [[1, 103], [119, 103]];
-        [0, 1, 2, 3].forEach((k0) => {
-            const dy = barTop(k0) - barTop(0), car = (x, y) => [60 + (x - 60) * 1.2, 26 + dy + (y - 27) * 1.2];
-            [car(43, 9), car(77, 9), car(21.8, 14.9), car(98.2, 14.9), car(31, 46), car(89, 46)].forEach((q) => { assert(q[1] < Wg.ACC_DRAW.h - 1, 'Auto unten aus dem Bild'); pts.push(q); });
-            assert(car(60, 46.5)[1] <= barTop(k0) - 1, 'Auto steht nicht über dem Teppich bei ' + (4 - k0) + ' Streifen');
-        });
+        for (let q = Ahd.PLACE_MIN; q <= Ahd.PLACE_MAX + 1e-9; q += 0.05) {
+            const P0 = Wg.carPose(q), m = 1.2 * P0.sc, car = (cx, cy) => [60 + (cx - 60) * m, P0.yb + (cy - 46.5) * m];
+            [car(43, 7), car(77, 7), car(30.6, 14.9), car(89.4, 14.9), car(31, 46.5), car(89, 46.5)].forEach((c) => {
+                assert(c[0] > 1 && c[0] < Wg.ACC_DRAW.w - 1 && c[1] > 1 && c[1] < Wg.ACC_DRAW.h - 1, 'Auto aus dem Bild bei Platz ' + q.toFixed(2) + ': ' + c); pts.push(c); });
+        }
+        // genau im gewählten Abstand: direkt über dem Teppich dieser Stufe, ohne ihn zu berühren
+        [1, 2, 3, 4].forEach((n) => { const g = barTop(4 - n) - 2 - Wg.carPose(n).yb; assert(g > 1 && g < 3, 'Auto steht nicht über dem Teppich bei ' + n + ' Streifen: ' + g); });
         pts.forEach((q) => {
             const pt = [I.x + q[0] * kx, I.y + q[1] * ky];
             [[-4, -4], [4, -4], [-4, 4], [4, 4]].forEach((d) => assert(inPoly([pt[0] + d[0], pt[1] + d[1]], win), 'Bild außerhalb des Kartenfensters ' + pt.map(Math.round) + ' ' + JSON.stringify(fit)));
         });
     });
-    // Fahrzeug davor: das Auto bleibt silbern (BMW zeigt es so; der Wert kam im Auto noch nie)
-    x.acc = Object.assign({}, ACC, { target: true }); k.widgetsNow();
-    assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car);
+    // seit 1.9.8 das Auto nur, wenn eins erfasst ist: sonst der Teppich allein; es bleibt silbern
+    x.acc = Object.assign({}, ACC, { car: null }); k.widgetsNow();
+    assert.strictEqual(uni('u_cf')[0], 0, 'Auto ohne Fahrzeug davor'); assert.strictEqual(uni('u_bars')[0], 3); assert(k.widgetState().acc.icon && k.widgetState().acc.car === null, 'Teppich weg');
+    x.acc = Object.assign({}, ACC, { car: 4.4 }); k.widgetsNow();
+    assert.deepStrictEqual([uni('u_cf')[0], uni('u_car')[0], k.widgetState().acc.car], [1, 4.4, 4.4]); assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car);
     // Abstand umschalten: jede Stufe gleich als Streifen
     [1, 4, 2].forEach((b) => { x.acc = Object.assign({}, ACC, { bars: b }); k.widgetsNow(); assert.strictEqual(uni('u_bars')[0], b, 'Stufe ' + b); });
     // unterbrochen: alles grau
@@ -2402,11 +2469,15 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
     k.wg.show(false, k.opts()); x.acc = Object.assign({}, ACC, { bars: 4 }); k.wg.show(true, k.opts(), k._extra());
     assert.strictEqual(uni('u_bars')[0], 4, 'Stufe nach dem Einblenden');
     k.wg.style(Object.assign(k.opts(), { wPlate: 'none' })); assert.strictEqual(uni('u_bg')[0], 0);
-    // Teppich von unten nach oben: unten fest, bei n Streifen die unteren n Plätze, das Auto rückt mit dem oberen Ende
-    assert(/fi > k0 - 1\.0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC) && /26\.0 \+ dy/.test(Wg.FS_ACC), 'Teppich nicht von unten');
+    // Teppich von unten nach oben: unten fest, bei n Streifen die unteren n Plätze; das Auto rechnet wie carPose: größer, je
+    // näher, nie ein Sprung (auch nicht zwischen den beiden Formeln bei 4)
+    assert(/fi > k0 - 1\.0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC), 'Teppich nicht von unten');
+    assert(/yb = barTop\(4\.0 - min\(u_car, 4\.0\)\) - 3\.6, sc = min\(\(36\.0 \+ \(yb - 51\.0\) \* 0\.45\) \/ 35\.28, 1\.45\)/.test(Wg.FS_ACC) && /sc = 5\.0 - u_car; yb = 3\.4 \+ 46\.0 \* sc/.test(Wg.FS_ACC), 'Shader rechnet anders als carPose');
+    for (let q = 0.5; q < 4.55; q += 0.01) { const p1 = Wg.carPose(q), p2 = Wg.carPose(q + 0.01); assert(p2.yb < p1.yb && p2.sc <= p1.sc && p1.yb - p2.yb < 0.6 && p1.sc - p2.sc < 0.02, 'Sprung bei ' + q.toFixed(2)); }
+    assert(Math.abs(Wg.carPose(4).sc - 1) < 1e-9 && Math.abs(Wg.carPose(4.0001).yb - Wg.carPose(4).yb) < 0.01);
     // Shader: GLSL ES 1.00 ohne Reste, keine Namen des Renderers
     const word = (src, w) => new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(src);
-    [[Wg.FS_ACC, ['u_bars', 'u_bc', 'u_pc', 'u_cc', 'u_cf', 'u_bg']], [Wg.FS_ACCLINE, ['u_lwh', 'u_lc']]].forEach((t) => {
+    [[Wg.FS_ACC, ['u_bars', 'u_bc', 'u_pc', 'u_cc', 'u_cf', 'u_bg', 'u_car']], [Wg.FS_ACCLINE, ['u_lwh', 'u_lc']]].forEach((t) => {
         const fs2 = t[0];
         assert(!/undefined|NaN|Infinity|\$\{|#version|pow\(/.test(fs2), 'JS-Rest oder pow');
         let d = 0; for (const ch of fs2) { if (ch === '{' || ch === '(') d++; if (ch === '}' || ch === ')') d--; assert(d >= 0, 'Klammer'); }
@@ -2473,7 +2544,7 @@ check('Tempo groß ohne Tempomat, klein mit ihm (seit 1.9.4): Ziffern, km/h und 
     x.acc = null; d.k.widgetsNow(); x.acc = ACC; d.k.widgetsNow();
     assert(d.k.widgetState().small && near(d.k.wg.el.speed.d, L.small.speed) && d.k.widgetState().moving === 0, 'nicht sofort');
 });
-check('Abstandsstufe gleitet (seit 1.9.2): Teppich und Auto weich zur neuen Stufe, neues Ziel von dort, sofort wenn verborgen', () => {
+check('Abstandsstufe gleitet (seit 1.9.2): Teppich weich zur neuen Stufe, neues Ziel von dort, sofort wenn verborgen', () => {
     const clk = { t: 9e6 };
     const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false };
     const x = { speed: 117, info: {}, acc: ACC };
@@ -2525,6 +2596,48 @@ check('Abstandsstufe gleitet (seit 1.9.2): Teppich und Auto weich zur neuen Stuf
     const before = b2().length;
     x.acc = Object.assign({}, ACC, { bars: 1 }); d.k.widgetsNow();
     assert.deepStrictEqual(b2().slice(before), [1], 'direkt nicht sofort');
+});
+check('Auto davor folgt seinem Abstand (seit 1.9.8): erscheint und geht weich, gleitet ohne Sprung, ruht ohne Änderung, sofort wenn verborgen', () => {
+    const clk = { t: 9e6 };
+    const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false, car: null };
+    const x = { speed: 117, info: {}, acc: ACC };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'off', wPlate: 'soft' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    run(Wg.SHOW_MS + 200);
+    const all = (nm) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === k.wg.fx.accIcon.ref && m.name === nm).map((m) => m.v[0]);
+    const car = () => k.widgetState().acc.car, put = (q) => { x.acc = Object.assign({}, ACC, { car: q }); k.carNow(q); };
+    assert.strictEqual(car(), null, 'Auto ohne Fahrzeug'); assert.deepStrictEqual(all('u_cf'), [0]);
+    // erscheint gleich an seinem Platz (kein Hineinfahren), weich eingeblendet
+    put(2.5); run(Wg.STEP_MS); assert.deepStrictEqual(all('u_car').slice(-1), [2.5]);
+    run(Wg.CAR_IN_MS / 2); let f = all('u_cf').pop(); assert(f > 0.1 && f < 1, 'nicht weich: ' + f);
+    run(Wg.CAR_IN_MS); assert.strictEqual(all('u_cf').pop(), 1); assert.strictEqual(k.widgetState().moving, 0, 'läuft weiter');
+    // fährt weg: folgt ohne Sprung und ohne Überschwingen, auch wenn sich das Ziel laufend ändert
+    let n0 = all('u_car').length;
+    for (let i = 1; i <= 20; i++) { put(2.5 + i * 0.05); run(150); }
+    run(Wg.CAR_TAU * 6);
+    let v = all('u_car').slice(n0 - 1);
+    for (let i = 1; i < v.length; i++) assert(v[i] > v[i - 1] && v[i] - v[i - 1] <= 0.06, 'Sprung: ' + v[i - 1] + ' -> ' + v[i]);
+    assert.strictEqual(car(), 3.5); assert(v.length > 30, 'zu wenige Schritte: ' + v.length);
+    // gleicher Abstand (oder kaum anders): nichts gesendet, kein Takt läuft
+    n0 = cr.msgs.length; put(3.5); run(300); put(3.51); run(300); assert.strictEqual(cr.msgs.slice(n0).filter((m) => m.op === 'uniform' && m.ref === k.wg.fx.accIcon.ref).length, 0); assert.strictEqual(k.widgetState().moving, 0);
+    // Abstandstaste: der Teppich ändert sich, das Auto bleibt, wo es fährt
+    x.acc = Object.assign({}, ACC, { bars: 1, car: 3.5 }); k.widgetsNow(); run(Wg.GAP_MS + 100); assert.deepStrictEqual([k.widgetState().acc.bars, car()], [1, 3.5]);
+    // geht: weich weg, bleibt dabei an seinem Platz; kommt es mittendrin wieder, gleitet es von dort
+    put(null); run(Wg.CAR_OUT_MS / 2); f = all('u_cf').pop(); assert(f > 0 && f < 1, 'nicht weich weg: ' + f); assert.strictEqual(car(), 3.5);
+    put(3); run(Wg.STEP_MS * 2); assert(car() > 3 && car() < 3.5, 'Sprung beim Wiederkommen: ' + car()); run(Wg.CAR_TAU * 6 + Wg.CAR_IN_MS); assert.deepStrictEqual([car(), all('u_cf').pop()], [3, 1]);
+    put(null); run(Wg.CAR_OUT_MS + 100); assert.strictEqual(car(), null); assert.strictEqual(k.widgetState().moving, 0);
+    // neues Fahrzeug nach dem alten: gleich an seinem Platz
+    put(1); run(Wg.STEP_MS); assert.strictEqual(all('u_car').pop(), 1); run(500);
+    // Begrenzer, aus: kein Auto; danach ohne altes Auto; kaputter Platz und Meldung ohne Tempomat: nichts
+    x.acc = { mode: 'lim', active: true, speed: 80, bars: 0, target: false }; k.widgetsNow(); run(500); k.carNow(2); assert.strictEqual(all('u_cf').pop(), 0, 'Auto beim Begrenzer');
+    x.acc = null; k.widgetsNow(); k.carNow(2); assert.strictEqual(all('u_cf').pop(), 0);
+    x.acc = ACC; k.widgetsNow(); run(600); assert.strictEqual(car(), null, 'altes Auto wieder da'); k.carNow(NaN); run(300); assert.strictEqual(car(), null);
+    // Anzeigen aus und wieder an: gleich am Platz
+    x.acc = Object.assign({}, ACC, { car: 4.2 }); k.wg.show(false, k.opts()); k.carNow(3); k.wg.show(true, k.opts(), k._extra()); assert.strictEqual(car(), 4.2); assert.strictEqual(all('u_cf').pop(), 1);
 });
 check('Marke des Tempomaten am Tacho (seit 1.8.7): am Wunschtempo auf dem Ring, grün/grau/weiß, nur bei Änderung, Einstellung', () => {
     // Shader: nur der Tacho hat u_acc
@@ -2740,7 +2853,7 @@ check('Wunschtempo gleitet (seit 1.9.3): Strich und Zahl am Tacho weich zum neue
     const u2 = cr2.msgs.filter((m) => m.op === 'uniform' && m.ref === d.k.refs.fx.L && m.name === 'u_acc').pop().v;
     assert.deepStrictEqual(u2, Sh.accMark(ad, d.k.opts())); assert.strictEqual(d.k.accGl, null);
 });
-check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7, oben in der Mitte gerade seit 1.9.7): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante an den Seiten, unten bis 606 ohne Aussparung', () => {
+check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7, oben gerade seit 1.9.7, seit 1.9.8 bis an BMWs Flächen): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante an den Seiten, unten bis 606 ohne Aussparung', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
     assert.strictEqual(m.w * m.h, Art.mapMask(o).w * Art.mapMask(o).h, 'anderes Raster als das Kartenfenster');
@@ -2749,31 +2862,33 @@ check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7, oben in d
     const sum = (px) => px.reduce((t, v) => t + v, 0), big = sum(m.pixels) / sum(Art.mapMask(o).pixels);
     assert(big > 1.15, 'kaum größer als das Kartenfenster der M-Anzeige (' + big.toFixed(2) + ')');
     assert(at(960, 125) > 0.5 && Art.mapMask(o).pixels[Math.floor((125 - M.y) / 2) * m.w + Math.floor((960 - M.x) / 2)] === 0, 'oben in der Mitte nicht höher als das Kartenfenster');
-    // seit 1.9.7 oben in der Mitte gerade (im Auto gewünscht, auf einem Bild als roter Strich bei etwa y 116 von x 724
-    // bis 1186): bis flatIn px von der Mitte waagrecht auf der Höhe, die die Linie bis 1.9.6 240 px neben der Mitte hatte;
-    // bis flatOut ohne Knick zurück, ab flatOut wie bis 1.9.6
+    // seit 1.9.8 oben gerade bis an BMWs graue Flächen (seit 1.9.7 nur 200 px neben der Mitte): Beginn y 103, halb 113,
+    // deckend 123, bis 375 px neben der Mitte
     const B = Art.BMW, cut = (x, f) => { for (let y = M.y; y < M.y + M.h; y += 0.25) if (Art.bmwAt(x, y) >= (f || 0.5)) return y; return -1; };
-    const was = (x, y) => { const keep = { flatIn: B.flatIn, flatOut: B.flatOut }; Object.assign(B, { flatIn: 0, flatOut: 0 }); const v = Art.bmwAt(x, y); Object.assign(B, keep); return v; };
     const half0 = cut(960);
-    const at240 = B.top + B.topRise * Math.pow((B.flatIn + B.flatOut) / 2 / B.span, 2) + B.vfeather / 2;
-    assert(Math.abs(half0 - at240) <= 0.25 && Math.abs(at240 - 112.8) < 0.05, 'Mitte nicht auf der Höhe von 240 px daneben: ' + half0 + ' / ' + at240);
-    // gerade bis zum Ende des Strichs (nur ganz außen senkt der seitliche Saum an BMWs Ringen sie um höchstens 2 px)
-    for (let d = 0; d <= 236; d += 4) [-1, 1].forEach((sg) => {
-        const x = 960 + sg * d;
-        assert(cut(x) - half0 >= 0 && cut(x) - half0 <= (d <= B.flatIn ? 0.75 : 2), 'nicht gerade bei x ' + x + ': ' + cut(x) + ' / ' + half0);
-        assert(Math.abs(cut(x, 0.95) - cut(960, 0.95)) <= 0.25, 'deckend nicht gerade bei x ' + x);
-        assert(cut(x, 0.05) - cut(960, 0.05) <= 1.75, 'Beginn nicht gerade bei x ' + x);
-    });
-    // auf dem roten Strich (y 116, x 724-1186) überall gut die Hälfte der Karte
-    const red = Art.bmwAt(960, 116);
-    assert(red > 0.55 && red < 0.7, 'am Strich: ' + red.toFixed(2));
-    for (let x = 724; x <= 1186; x += 6) assert(Math.abs(Art.bmwAt(x, 116) - red) < 0.07, 'am Strich nicht gleich bei x ' + x + ': ' + Art.bmwAt(x, 116).toFixed(3));
-    // nach außen ohne Knick und ohne Stufe in die Linie von bisher, gleich links und rechts; nirgends höher als die Mitte
-    let lastCut = half0;
-    for (let d = 0; d <= 420; d += 2) {
-        const c = cut(960 - d); assert(c >= lastCut && c === cut(960 + d) && c - lastCut <= 0.5, 'oben nicht stetig bei ' + d + ': ' + lastCut + ' -> ' + c); lastCut = c;
+    assert.strictEqual(half0, 113);
+    for (let d = 0; d <= 375; d += 5) [-1, 1].forEach((sg) => [0.05, 0.5, 0.95].forEach((f) => assert(Math.abs(cut(960 + sg * d, f) - cut(960, f)) <= 0.5, 'nicht gerade bei ' + sg * d + ' (' + f + '): ' + cut(960 + sg * d, f))));
+    // BMWs Fläche (Comfort, aus den Fotos vom 8. und 16.12.2026 auf Bildschirmpunkte umgerechnet): ihre Unterkante liegt vom
+    // Schnitt mit unserer Linie an unter der deckenden Karte, dort kann nichts mehr durchscheinen
+    const EDGE = [[664, 106], [600, 112], [570, 117], [552, 122], [540, 130], [526, 147], [508, 173], [490, 205], [462, 242], [425, 305], [412, 340], [410, 365], [418, 409], [440, 452], [478, 540]];
+    for (let i = 0; i + 1 < EDGE.length; i++) for (let k = 0; k < 1; k += 0.1) {
+        const x = EDGE[i][0] + (EDGE[i + 1][0] - EDGE[i][0]) * k, y = EDGE[i][1] + (EDGE[i + 1][1] - EDGE[i][1]) * k;
+        [x, 1920 - x].forEach((q) => { const c = Art.bmwAt(q, y); if (y >= 122 && y <= 540) assert(c > 0.9, 'BMWs Kante scheint durch bei ' + [Math.round(q), Math.round(y)] + ': ' + c.toFixed(2)); });
     }
-    [B.flatOut, 300, 360, 420].forEach((d) => [-1, 1].forEach((sg) => { for (let y = 80; y < 160; y += 2) { const x = 960 + sg * d; assert(Math.abs(Art.bmwAt(x, y) - was(x, y)) < 1e-9, 'außen anders als bis 1.9.6 bei ' + [x, y]); } }));
+    // der schwarze Spalt zwischen Fläche und Karte: über unserer halben Deckkraft nirgends höher als 8 px
+    for (let x = 586; x <= 664; x += 2) { const e = 112 - (x - 600) * 6 / 64; assert(cut(x) - e <= 8, 'Spalt bei x ' + x + ': ' + (cut(x) - e).toFixed(1)); }
+    // BMWs Ziffern und Symbole bleiben frei (unterste Zeile aus den Fotos): "260", "200", "6", "5"; das blaue Motorsymbol bis
+    // auf seine Räder
+    [[660, 722, 103, 0.05], [482, 545, 115, 0.25], [1212, 1240, 103, 0.05], [1392, 1414, 118, 0.25], [1217, 1267, 106, 0.1]].forEach((q) => {
+        for (let x = q[0]; x <= q[1]; x += 2) for (let y = 84; y <= q[2]; y += 2) assert(Art.bmwAt(x, y) <= q[3], 'über BMWs Ziffer bei ' + [x, y] + ': ' + Art.bmwAt(x, y).toFixed(2));
+    });
+    // nach außen ohne Stufe in die Linie von bisher, gleich links und rechts; nirgends höher als die Mitte; ab round px
+    // (Zeiger und Ziffern an den Ringen) und in der unteren Hälfte genau wie bis 1.9.6
+    let lastCut = half0;
+    for (let d = 0; d <= 560; d += 2) { const c = cut(960 - d); assert(c >= lastCut && c === cut(960 + d) && c - lastCut <= 1, 'oben nicht stetig bei ' + d + ': ' + lastCut + ' -> ' + c); lastCut = c; }
+    const was = (x, y) => { const keep = { flat: B.flat, round: B.round, digit: B.digit }; Object.assign(B, { flat: -2, round: -1, digit: [0, 1, 2, 3, 0] }); const v = Art.bmwAt(x, y); Object.assign(B, keep); return v; };
+    assert(Math.abs(was(960, 108) - 0.5) < 1e-9, 'Vergleich nicht die Form von 1.9.6');
+    for (let y = M.y; y < M.y + M.h; y += 6) for (let x = 144; x < 960; x += 8) if (960 - x >= B.round || y >= 360) [x, 1920 - x].forEach((q) => assert(Math.abs(Art.bmwAt(q, y) - was(q, y)) < 1e-9, 'außen oder unten anders als bis 1.9.6 bei ' + [q, y]));
     // unter dem sichtbaren Teil des Emblems (Standard-Einpassung, „Emblem: Auch in BMWs Anzeige“) so gut wie keine Karte
     const Emblem = require(path.join(APP, 'emblem')), Em = Emblem.load(), eb = Emblem.box(o);
     for (let y = 0; y < Em.h; y++) for (let x = 0; x < Em.w; x += 2) if (Em.pixels[(y * Em.w + x) * 4 + 3] > 40) assert(Art.bmwAt(eb.x + x, eb.y + y) < 0.05, 'Karte unter dem Emblem bei ' + [eb.x + x, eb.y + y]);

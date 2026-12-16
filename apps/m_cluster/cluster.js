@@ -1270,6 +1270,10 @@ class Kombi {
     widgetsNow() {
         if (this.wg && this.wg.on) this._safe('zusatz', () => this.wg.tick(this._extra(), this.opts()));
     }
+    /** Fahrzeug davor bewegt sich (ahead.onPlace): Platz des Autos über dem Digitaltempo, null = keins */
+    carNow(place) {
+        if (this.wg && this.wg.on) this._safe('fahrzeug davor', () => this.wg.follow(place));
+    }
     /** Für Simulator und Tests: was die Zusatzanzeigen zeigen, oder null */
     widgetState() { return this.wg ? this.wg.state() : null; }
 
