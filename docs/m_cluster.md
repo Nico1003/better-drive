@@ -587,7 +587,7 @@ die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an si
 | Installiert | Karte vom Handy | im Kombi |
 |---|---|---|
 | normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540, weicher; **ohne Zuschnitt** (Statuszeile „ohne Zuschnitt: Werkzeuge der M Kombi fehlen“), die Karte liegt dann auch außen um die Instrumente |
-| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1003, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
+| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1014, Maps on cluster 0.17.1002, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
 
 Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
 Kombi (1632x720)“).
@@ -602,9 +602,21 @@ Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertn
 - **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
   Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.16.3 → 0.16.1003, braucht unseren
   Cluster-Renderer.
-- **Stand:** seit 14.12.2026 Original `2cafdd6` (Cluster-Renderer 0.9.7, Maps on cluster 0.16.6 → bei uns 0.9.1007 /
-  0.16.1006; vorher `b2472d1` mit 0.9.4 / 0.16.3, davor `1ab584a`
+- **Stand:** seit 19.12.2026 Original `a4bb63c` (Cluster-Renderer 0.9.14, Maps on cluster 0.17.2 → bei uns 0.9.1014 /
+  0.17.1002; vorher `2cafdd6` mit 0.9.7 / 0.16.6, davor `b2472d1` mit 0.9.4 / 0.16.3, davor `1ab584a`
   mit 0.9.4 / 0.16.1, davor `067c04a` mit 0.9.3 / 0.15.2, davor `547f0e2` mit 0.8.25 / 0.14.31).
+  Neu im Original seit `2cafdd6`: Der Cluster-Renderer bremst das Hochladen der Karte selbst, wenn das Kombi spät
+  antwortet oder kurz nichts annimmt, und wird wieder schneller, sobald es mithält (0.9.11); hängt sich das Kombi
+  während der Fahrt auf, laden spätere Fahrten eine Stufe langsamer, auch nach einem Neustart des Head Units (0.9.8,
+  0.9.9, 0.9.14). Das Log zeigt dazu Sekunde für Sekunde, wie die Verbindung mithält, und `stages.txt` (in „Save logs“)
+  die Zeit jedes Schritts beim Hochladen (0.9.10, 0.9.12). Maps on cluster: Verliert die CarPlay-Karte ihr Bild
+  (`Stream lost`), fordert das Head Unit beim Handy ein neues an, die Karte kommt meist in Sekunden von selbst zurück
+  (0.16.10). Führt BMWs eigene Navigation eine Route, ist die Karte im Kombi und im HUD aus, bis die Route endet
+  (0.16.7). Neue Einstellungen der App Maps on cluster (0.8.0, kommt aus Roberts Store): Kartenfarben für CarPlay
+  (Dunkel wie bei BMW als Standard, Hell, Automatisch) und „Same Apple Maps view on both screens“ (0.17.0). Der Store
+  zeigt, wenn ein Patch wegen des Werkzeugs selbst nicht greift (0.17.2); „Save logs“ sammelt mehr zum WLAN von
+  kabellosem CarPlay (0.16.8, 0.16.9). `patch_tools.js` griff ohne Änderung an allen Stellen; die Neuerungen betreffen
+  weder die Kartengröße noch die Maske.
   Neu im Original seit `b2472d1`: weniger Verkehr für die Karte (robertnisipeanu/idrive-apps#385): der Renderer
   schreibt nur noch, was sich wirklich geändert hat, und schärft das Bild nach einer Bewegung in Streifen nach, wie es
   das Budget erlaubt; Maps on cluster überspringt Bilder vom Handy, die schon ein neueres ersetzt hat, und rechnet bei
@@ -879,7 +891,11 @@ wählt es länger als 2 min ohne neue Meldung, gilt der Anruf als vorbei.
 Klingeln, steht er sofort auf der Karte. Im Gespräch überschreibt ein wartender zweiter Anruf den Gesprächspartner
 nicht, und leert BMW die Felder vor dem Auflegen, bleibt der Name bis zum Ende stehen. Ins Protokoll kommt nur, dass es
 einen Namen oder eine Nummer gibt („telefon: VoiceCall Call1 meldet einen Namen (12 Zeichen, Text)“), nie der Inhalt:
-das QR-Log geht als Foto weiter. Mit einem echten Anruf ist das im Auto noch ungeprüft. Fehlt dem
+das QR-Log geht als Foto weiter. Im QR-Log vom 18.12.2026 (drei gewählte Anrufe, 2 bis 10 s) hatte die Karte weder
+Name noch Nummer; die Zeilen vom Start fehlten, ob VoiceCall überhaupt etwas meldete, war nicht zu sehen. Seit 1.9.9
+steht deshalb einmal „telefon: erste Meldung von VoiceCall (Call1 name, leer)“ (oder „mit Inhalt“) im Protokoll und nach
+jedem Anruf, wie viele Meldungen seit dem letzten kamen und ob die Karte Name oder Nummer hatte: „telefon: kein Anruf,
+Gespräch 10 s, VoiceCall 0 Meldungen, Karte ohne Name und Nummer“. Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
 **Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige seit 1.8.7):** Für eine Anzeige wie bei BMW (im
@@ -899,7 +915,8 @@ fehlten die Namen der Schnittstellen; sie stehen nur im Katalog des Head Units (
   `LDMIconId` `ACC_WITH_TARGET_OBJECT`/`ACC_WITHOUT_TARGET_OBJECT`, `LDMIconState`), vermutlich für das HUD.
 
 Seit 1.8.6 abonniert die App FASuS immer (`apps/m_cluster/acc.js`, in app.json optional) und schreibt jede Änderung
-des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Start), nach 30 s auch, ob die
+des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Fahrt, seit 1.9.9; vorher je Start der App, am 18.12.2026 war damit
+schon die zweite Fahrt stumm), nach 30 s auch, ob die
 Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
 ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen).
 
@@ -922,13 +939,17 @@ grüne Teppich allein da. Es steht nach seinem wirklichen Abstand näher oder we
 - **Platz** (`ahead.placeOf`, 0,5 bis 4,55): gemessen wie die Abstandsstufen in Sekunden. 1 bis 4 heißt genau im Abstand
   dieser Stufe, das Auto steht dann direkt am Ende des Teppichs mit so vielen Streifen. Näher rückt es über die Streifen
   nach unten und wird größer (höchstens 1,45-fach, näher geht es im Bild nicht), weiter weg wird es kleiner und steht höher.
-- **Abstand der Stufen:** 3 m und dazu 1 / 1,5 / 2 / 2,5 s (`GAP_0`, `GAP_S`). Stufe 3 stammt aus dem QR-Log (20 bis 25 m
-  bei rund 33 km/h), **die Stufen 1, 2 und 4 sind geschätzt**.
-- **Mehr als 50 m:** Dort steht `gap` auf 252. Zählt `x` weiter (im Auto noch nicht gesehen), gilt `x`. Sonst ist nur
-  „weiter als 50 m“ bekannt; das Auto steht dann nie näher als am Ende des Teppichs.
+- **Abstand der Stufen (seit 1.9.9):** 5 m und dazu 0,9 / 1,35 / 1,8 / 2,25 s (`GAP_0`, `GAP_S`). Stufe 3 stammt aus zwei
+  QR-Logs, beide gleichmäßig hinter einem Auto: 16.12.2026 im Mittel 21,5 m bei 9 m/s, 18.12.2026 rund 60 m bei 110 km/h.
+  **Die Stufen 1, 2 und 4 sind im gleichen Verhältnis geschätzt.** 1.9.8 rechnete 3 m und 1 / 1,5 / 2 / 2,5 s; bei 110 km/h
+  stand das Auto damit knapp vor dem Ende des Teppichs (Platz 2,7 bis 2,9 statt 3).
+- **Mehr als 50 m:** Dort steht `gap` auf 252, `x` zählt weiter (18.12.2026: 51 bis 71 m) und gilt. Kommt kein `x`, ist
+  nur „weiter als 50 m“ bekannt; das Auto steht dann nie näher als am Ende des Teppichs.
 - **Bewegung** (`Widgets.follow`, `_carSet`, `_carFade`): Es blendet in 250 ms ein und in 400 ms aus und folgt dem Abstand
   mit 350 ms Trägheit, gesendet nur bei Änderung. Den neuen Platz gibt `ahead.onPlace` höchstens alle 150 ms weiter. Reißt
   die Messung kurz ab, bleibt das Auto noch 0,8 s stehen. Ohne Übergänge (Einstellung „Zeigerbewegung“ direkt) sofort.
+- **Dunkler Grund (seit 1.9.9):** Ohne Auto davor liegt er nur um den Teppich und läuft über ihm weich aus; mit dem Auto
+  blendet der obere Teil mit ein. In 1.9.8 stand er auch ohne Auto als dunkler Fleck über dem Teppich.
 - **Ohne Werte der Schnittstelle** (nicht da oder 2 s alt) entscheidet Bit 4 in `displayXCC`; das Auto steht dann am Ende
   des Teppichs.
 
@@ -941,7 +962,8 @@ grüne Teppich allein da. Es steht nach seinem wirklichen Abstand näher oder we
   Protokoll „vorne: …“ kommt mit kurzen Namen (`mess`, `gap`, `typ`, `q`, `x`, `vx`, `id` …) der erste Wert jedes
   Felds. Danach schreibt es nur mit eingeschaltetem Tempomaten: wenn ein Fahrzeug kommt oder geht, sonst höchstens alle
   15 s, etwa `vorne: 24,7 m, Platz 3,5 (gap 124, x 247) | ACC an, 3 Striche, Ziel ja, 35 km/h` („Ziel“ ist Bit 4 in
-  `displayXCC`, zum Vergleich). Höchstens 40 kurze Zeilen je Start (bis 1.9.7 80 lange, sie füllten das QR-Log), nach 30 s
+  `displayXCC`, zum Vergleich). Höchstens 40 kurze Zeilen je Fahrt (seit 1.9.9, `newDrive`; vorher je Start der App; bis
+  1.9.7 80 lange, sie füllten das QR-Log), nach 30 s
   einmal, ob die Schnittstelle da ist und wie viele Werte kamen.
 - Die Suche im Katalog (`accscan.ahead`, Zeilen „vorne-suche: …“, höchstens 40) ersetzte in 1.9.7 „acc-werte“ und
   nannte nur, was dafür zählt, das Wichtigste zuerst: die Werte von `displayGapInformation`; die Felder von
@@ -1067,6 +1089,11 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **Werkzeuge auf `a4bb63c` (Cluster-Renderer 0.9.1014, Maps on cluster 0.17.1002):** ob die Karte im Kombi
+  mit dem neuen Bremsen beim Hochladen seltener verschwindet und nach einem `Stream lost` von selbst zurückkommt, und
+  ob sie mit unserer Größe 1632 × 720 nicht unnötig langsam wird (das Bremsen ist für die kleinere Karte des Originals
+  abgestimmt; im Log und in `stages.txt` nachsehen). Ob die Kartenfarben und die gleiche Ansicht auf beiden
+  Bildschirmen mit unserer Größe gehen, nur wenn sie in der App Maps on cluster eingeschaltet werden.
 - **Werkzeuge auf `2cafdd6` (Cluster-Renderer 0.9.1007, Maps on cluster 0.16.1006):** ob die Karte im Kombi mit
   dem neuen Schreiben nur der Änderungen gleich scharf und flüssig bleibt, die Maske weiter sitzt und die CarPlay-Musik
   ruhiger läuft.
@@ -1077,11 +1104,14 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.9, Abstand der Stufen und Anrufer:** ob das Auto beim Folgen auf Stufe 3 jetzt genau am Ende der Streifen steht,
+  und auf den Stufen 1, 2 und 4 (geschätzt) auch: am besten jede Stufe eine Weile gleichmäßig hinter einem Auto fahren,
+  dann das QR-Log. Bei einem Anruf, am besten einem eingehenden: was „telefon: … VoiceCall …“ nach dem Auflegen sagt.
 - **1.9.8, Auto nur bei erkanntem Fahrzeug:** ob das Auto über dem Tempo erscheint und verschwindet wie der Verkehr davor
-  (auch wenn die Messung flackert), ob es im eingestellten Abstand am Ende des Teppichs steht (Stufen 1, 2 und 4 sind
-  geschätzt), ob `x` über 50 m weiterzählt und ob „Ziel ja/nein“ im Protokoll dazu passt.
+  (auch wenn die Messung flackert). Gesehen am 18.12.2026 (QR-Log): `x` zählt über 50 m weiter, „Ziel ja/nein“ passt
+  zur Messung; auf Stufe 3 stand das Auto bei 110 km/h knapp vor dem Ende des Teppichs (seit 1.9.9 neu eingestellt).
 - **1.9.8, gerade Kante und Anrufer:** ob die Karte oben in BMWs Anzeige jetzt sauber gerade endet (Comfort,
-  „überall“), ohne grauen Zipfel, Spalt oder Flecken unter der Linie, und ob „200“, „260“, „5“ und „6“ ganz zu lesen sind; ob
+  „überall“; auf dem Foto vom 18.12.2026 im Stand sauber gerade), ohne grauen Zipfel, Spalt oder Flecken unter der Linie, und ob „200“, „260“, „5“ und „6“ ganz zu lesen sind; ob
   das etwas stärker verdeckte innere Ende des Zeigers oberhalb von etwa 180 km/h stört. Ob bei einem Anruf die Karte
   kommt, mit Name und Nummer aus `VoiceCall`: am besten angerufen werden, annehmen, kurz halten, auflegen, dann das
   QR-Log („telefon: …“). Ob BMWs eigene Anrufkarte im Kombi daneben auftaucht. Der Ring beim Klingeln ist die erste
@@ -1287,7 +1317,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
 | `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“); seit 1.9.5 einmal je Katalog im Stand (`searchOnce`, Ergebnis im Datenordner), alle 30 min nur die gemerkten Zeilen wieder; seit 1.9.7 statt „acc-werte“ gezielt das Fahrzeug davor („vorne-suche“, `ahead`) und eine Zeile zum Feld des Solldrucks, dazu die Felder des Telefons („telefon-suche“, `phone`); seit 1.9.8 nicht mehr aufgerufen (alles gefunden) |
-| `apps/m_cluster/ahead.js` | Fahrzeug davor (seit 1.9.7): Abo von `de.bmw.dass.GapVehicleAhead`, kurz ins Protokoll „vorne“ (erste Werte; mit Tempomat, wenn ein Fahrzeug kommt oder geht, sonst alle 15 s; höchstens 40 Zeilen); seit 1.9.8 gedeutet (`measure`) und als Platz des Autos über dem Digitaltempo (`placeOf`, `add`, `onPlace`) |
+| `apps/m_cluster/ahead.js` | Fahrzeug davor (seit 1.9.7): Abo von `de.bmw.dass.GapVehicleAhead`, kurz ins Protokoll „vorne“ (erste Werte; mit Tempomat, wenn ein Fahrzeug kommt oder geht, sonst alle 15 s; höchstens 40 Zeilen je Fahrt); seit 1.9.8 gedeutet (`measure`) und als Platz des Autos über dem Digitaltempo (`placeOf`, `add`, `onPlace`) |
 | `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7; Striche `barsOf` seit 1.9.4 = halber Wert, Wunschtempo `speedOf` seit 1.9.4 mit vertauschten Hälften) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel), seit 1.9.7 der Anruf (`callOf`, `callFeed`, `callNow`: Zustand, Name, Nummer, Dauer), seit 1.9.8 der Anrufer aus `VoiceCall` (`voiceFeed`); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |

@@ -234,9 +234,9 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.8 |
-| Cluster-Renderer (M Kombi) | 0.9.1004 |
-| Maps on cluster (M Kombi) | 0.16.1003 |
+| M Kombi (App) | 1.9.9 |
+| Cluster-Renderer (M Kombi) | 0.9.1014 |
+| Maps on cluster (M Kombi) | 0.17.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
 
 **Sound Drive 1.2.3:** kürzere Beschreibung im Store (App und Tool), sonst wie 1.2.2.
@@ -245,6 +245,14 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit Vorschau, Boxenschutz, Klapperfrequenz,
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
+
+**Kombi-Werkzeuge 0.9.1014 / 0.17.1002** (Original `a4bb63c`): die Karte im Kombi soll seltener verschwinden.
+Der Renderer bremst das Hochladen selbst, wenn das Kombi nicht mitkommt, und merkt sich das für spätere Fahrten;
+verliert die CarPlay-Karte ihr Bild, holt das Head Unit beim Handy ein neues, ohne das iPhone neu zu verbinden. Führt
+BMWs eigene Navigation eine Route, ist die Karte im Kombi so lange aus. Mit der App Maps on cluster 0.8.0 aus Roberts
+Store dazu Kartenfarben für CarPlay und die gleiche Ansicht von Apple Karten auf beiden Bildschirmen. Unser Patch
+(1632 × 720, Maske) greift unverändert. Noch über die Action „Kombi-Werkzeuge bauen“ zu bauen; im Auto noch nicht
+geprüft.
 
 **Kombi-Werkzeuge 0.9.1007 / 0.16.1006** (Original `2cafdd6`): weniger Datenverkehr für die Karte im Kombi. Der
 Renderer schreibt nur noch, was sich geändert hat, und Maps on cluster überspringt veraltete Bilder vom Handy; das
@@ -258,6 +266,13 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.9:** Das Auto über dem Digitaltempo steht beim Folgen jetzt genau am Ende der grünen Streifen. Dein
+QR-Log vom 18.12. zeigte, dass der BMW auf Stufe 3 bei 110 km/h mit rund 60 m folgt; die App hatte etwas mehr
+angenommen, das Auto stand darum knapp davor. Stufe 3 passt jetzt zu beiden Fahrten (Stadt und Autobahn), die Stufen 1,
+2 und 4 sind weiter geschätzt. Dass der Abstand auch über 50 m genau weitergemessen wird, hat das Log bestätigt. Das
+Ohne Auto davor ist auch der dunkle Schatten über den Streifen weg. Das Protokoll des Tempomaten zählt jetzt je Fahrt, nicht mehr je Start der App, und nach jedem Anruf steht darin, ob BMW einen
+Namen oder eine Nummer geliefert hat (nie der Name selbst). Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.8:** Die Karte endet in BMWs Anzeige oben jetzt wirklich gerade. Auf den Fotos aus dem Auto war zu sehen,
 warum die Kante trotz 1.9.7 fleckig aussah: BMWs graue Seitenflächen enden genau dort, wo die Karte noch halb

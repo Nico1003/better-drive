@@ -474,7 +474,8 @@ const FS_CALL = HEAD.concat([
  * Streifen und wächst von unten nach oben: unten (zu uns) steht er fest, mit jeder Stufe kommt oben ein Streifen dazu.
  * Seit 1.9.2 darf u_bars dazwischen liegen (die App lässt es beim Wechsel der Stufe gleiten): der obere Rand folgt
  * stufenlos, die Streifen zeigen sich nur im Teppich (der nächste schiebt sich herein). Dahinter ein weicher dunkler
- * Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in eigenen Koordinaten 1,2-fach.
+ * Grund, ohne Auto davor nur um den Teppich (seit 1.9.9). Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in eigenen
+ * Koordinaten 1,2-fach.
  * Das Auto steht seit 1.9.8 an seinem eigenen Platz u_car (bis dahin immer gleich über dem Teppich): 1..4 direkt über dem
  * Teppich dieser Stufe, also genau im gewählten Abstand; näher rückt es nach unten über die Streifen und wird mit dem
  * Teppich größer (höchstens 1,45-fach, der Platz reicht nicht weiter), über 4 wird es kleiner (5 - u_car) und steht höher.
@@ -499,10 +500,14 @@ const FS_ACC = HEAD.concat([
     '  vec2 p = v_uv * vec2(' + ACC_DRAW.w + '.0, ' + ACC_DRAW.h + '.0);',
     '  float cx = abs(p.x - 60.0);',
     '  vec2 e = (p - vec2(60.0, 54.0)) / vec2(60.0, 52.0);',
-    '  vec4 o = vec4(0.0, 0.0, 0.0, u_bg * clamp(1.0 - dot(e, e), 0.0, 1.0));',
     '  float n = clamp(u_bars, 0.0, 4.0);',
     // k0 ist der oberste Platz, auch dazwischen (beim Gleiten)
     '  float k0 = 4.0 - n;',
+    // der dunkle Grund: ohne Auto (u_cf 0) nur um den Teppich, über ihm auf 12 Einheiten weich auslaufend (seit 1.9.9; bis
+    // dahin stand er auch ohne Auto über dem Teppich als dunkler Fleck); mit dem Auto blendet der obere Teil mit ein
+    '  float topY = n > 0.01 ? barTop(k0) - 2.0 : 104.0;',
+    '  float keep = mix(clamp((p.y - topY + 12.0) / 12.0, 0.0, 1.0), 1.0, clamp(u_cf, 0.0, 1.0));',
+    '  vec4 o = vec4(0.0, 0.0, 0.0, u_bg * keep * clamp(1.0 - dot(e, e), 0.0, 1.0));',
     '  if (n > 0.01) {',
     '    float top = barTop(k0) - 2.0, bot = barTop(3.0) + barH(3.0) + 3.0;',
     '    float dp = max(max(top - p.y, p.y - bot), (cx - padW(p.y)) * 0.91);',

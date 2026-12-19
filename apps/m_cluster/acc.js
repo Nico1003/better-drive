@@ -35,20 +35,21 @@
  *   displayGapChoiceMode                     (ISA_AKTIV_MANUELL mit Begrenzer), Modus der Abstandswahl (SIGNAL_UNBEFUELLT)
  *   cRC…, alive…, cHL…                       Prüfsumme und Zähler (ändern sich mit jeder Meldung, fürs Log weggelassen)
  * Jede Änderung geht (ohne die Zähler, mit kurzen Namen, gedeutet) als Zeile "acc: {...} = ..." ins Protokoll (höchstens
- * MAX_LOG Zeilen je Start), dazu nach AVAIL_MS, ob die Schnittstelle da ist. Abonniert wird immer (auch ohne
+ * MAX_LOG Zeilen je Fahrt, seit 1.9.9: newDrive; vorher je Start, im QR-Log vom 18.12.2026 war nach zwei Fahrten Schluss), dazu nach AVAIL_MS, ob die Schnittstelle da ist. Abonniert wird immer (auch ohne
  * Zusatzanzeigen): die grüne Marke am Tacho kommt auch in der M-Anzeige ohne Karte.
  *
  *   new Acc({ log, signals, clock }).start()
  *   acc.v        letzter Wert (Struktur wie vom Auto) oder null; acc.rev zählt Änderungen
  *   acc.state()  gedeutet (decode): null = nichts zu zeigen, sonst { mode: 'acc' | 'lim', active, speed, bars, target }
  *   acc.onChange wird nach jeder Änderung gerufen (main.js: Anzeigen gleich nachziehen)
+ *   acc.newDrive() neue Fahrt (main.js, wenn das Auto fahrbereit wird): wieder MAX_LOG Zeilen
  *
  * Node 8: kein ?., ??, Objekt-Spread. Wirft nie.
  */
 const IF = 'de.bmw.infotainment.fasus.FASuS';
 const FIELD = 'displayDriverAssistenceSystemLongitudinalGuidance';
 const INSTANCE = '1';
-const MAX_LOG = 60;        // so viele Änderungen je Start ins Protokoll
+const MAX_LOG = 60;        // so viele Änderungen je Fahrt ins Protokoll
 const LINE = 280;          // so lang höchstens eine Zeile (das QR-Log schneidet bei 300 ab, mit Uhrzeit davor)
 const AVAIL_MS = 30000;    // danach einmal: ist die Schnittstelle da, kam schon ein Wert?
 // Teile, die sich mit jeder Meldung ändern (Prüfsumme, Zähler)
@@ -136,7 +137,7 @@ class Acc {
     /** o: log, signals (host.signals), clock */
     constructor(o) {
         this.log = o.log; this.signals = o.signals; this.clock = o.clock || Date.now;
-        this.v = null; this.rev = 0; this.n = 0; this.last = null; this.started = false; this.sub = null;
+        this.v = null; this.rev = 0; this.n = 0; this.lines = 0; this.last = null; this.started = false; this.sub = null;
         this.st = null; this.onChange = null;
     }
     start() {
@@ -164,14 +165,16 @@ class Acc {
             if (s === this.last) return;
             this.last = s; this.v = v; this.rev++;
             this.st = decode(v);
-            if (this.n < MAX_LOG) {
+            if (this.lines < MAX_LOG) {
                 const d = ' = ' + describe(this.st), room = LINE - 'acc: '.length - d.length;
                 this.log.info('acc: ' + (s.length > room ? s.slice(0, room - 1) + '…' : s) + d);
-            } else if (this.n === MAX_LOG) this.log.info('acc: weitere Änderungen nicht mehr im Protokoll');
-            this.n++;
+            } else if (this.lines === MAX_LOG) this.log.info('acc: weitere Änderungen dieser Fahrt nicht mehr im Protokoll');
+            this.n++; this.lines++;
             if (typeof this.onChange === 'function') this.onChange(this.st);
         } catch (e) { this.log.warn('acc: ' + (e && e.message)); }
     }
+    /** neue Fahrt: wieder MAX_LOG Zeilen */
+    newDrive() { this.lines = 0; }
     /** gedeutet: null oder { mode, active, speed, bars, target } (decode) */
     state() { return this.st; }
 }

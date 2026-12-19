@@ -29,14 +29,14 @@
  *                   (4,5 = halb so groß; bis PLACE_MAX)
  * Ins Protokoll kommen der erste Wert jedes Felds und mit Tempomat, wenn ein Fahrzeug kommt oder geht, sonst höchstens alle
  * SAMPLE_MS der Abstand ("vorne: 24,7 m, Platz 3,5 (gap 124, x 247) | ACC an, 3 Striche, Ziel ja, 35 km/h"), höchstens
- * MAX_LOG Zeilen je Start; dazu nach AVAIL_MS, ob die Schnittstelle da ist.
+ * MAX_LOG Zeilen je Fahrt (newDrive, seit 1.9.9; vorher je Start); dazu nach AVAIL_MS, ob die Schnittstelle da ist.
  *
  * Node 8: kein ?., ??, Objekt-Spread. Wirft nie.
  */
 const IF = 'de.bmw.dass.GapVehicleAhead';
 const INSTANCE = '1';
 const FIELDS = { GapVehicleDrivingAhead: 'gap', DataFrontVehicle: 'front', DataFrontVehicleExtended: 'ext' };
-const MAX_LOG = 40;         // so viele Zeilen je Start (kurze; bis 1.9.7 80 lange: sie füllten das QR-Log)
+const MAX_LOG = 40;         // so viele Zeilen je Fahrt (kurze; bis 1.9.7 80 lange: sie füllten das QR-Log)
 const SAMPLE_MS = 15000;    // Abstand höchstens so oft (nur mit Tempomat)
 const AVAIL_MS = 30000;     // danach einmal: ist die Schnittstelle da?
 const LINE = 280;           // das QR-Log schneidet bei 300 ab, mit Uhrzeit davor
@@ -46,8 +46,10 @@ const PLACE_MS = 150;       // so oft höchstens der Platz fürs Bild (onPlace)
 const GAP_MAX = 252;        // gap: 252 = weiter, als das Feld zählt; 253 und mehr = keins
 const X_MAX = 4092;         // x: ab 4093 kein Wert
 const GAP_M = 0.2, X_M = 0.1;
-// Abstand der Stufen 1..4 in Sekunden (dazu GAP_0 m im Stand). Stufe 3 aus dem QR-Log (20-25 m bei 9 m/s), die anderen geschätzt
-const GAP_S = [1, 1.5, 2, 2.5], GAP_0 = 3, V_MIN = 2;
+// Abstand der Stufen 1..4 in Sekunden, dazu GAP_0 m. Stufe 3 aus zwei QR-Logs, beide gleichmäßig hinter einem Auto: 16.12.2026
+// im Mittel 21,5 m bei 9 m/s, 18.12.2026 60 m bei 110 km/h (30,5 m/s). Daraus 5 m + 1,8 s (seit 1.9.9; 1.9.8: 3 m + 2 s, bei
+// 110 km/h stand das Auto dann knapp vor dem Ende des Teppichs, Platz 2,8). Die anderen Stufen im gleichen Verhältnis, geschätzt
+const GAP_S = [0.9, 1.35, 1.8, 2.25], GAP_0 = 5, V_MIN = 2;
 const PLACE_MIN = 0.5, PLACE_MAX = 4.55;
 const NOISE = /^(cRC|crc|alive|aLIV|cHL|counter)/;
 // kurze Namen (sonst der volle)
@@ -130,6 +132,8 @@ class Ahead {
             }
         } catch (e) { this.log.warn('vorne: ' + (e && e.message)); }
     }
+    /** neue Fahrt (main.js, wenn das Auto fahrbereit wird): wieder MAX_LOG Zeilen; die ersten Werte stehen schon da */
+    newDrive() { this.lines = 0; this.said = { on: null, at: 0 }; }
     _last(field, now) { const x = this.v[field]; return x && x.b && now - x.at <= FRESH_MS ? x.b : null; }
     state() {
         const now = this.clock(), g = this._last('GapVehicleDrivingAhead', now), f = this._last('DataFrontVehicle', now);

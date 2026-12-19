@@ -41,7 +41,9 @@
  *   VoiceCall.name / number (seit 1.9.8, Instanzen Call1..Call3; im Katalog bis Call9)   Name und Nummer des Anrufers,
  *                                        gefunden mit der telefon-suche (QR-Log 16.12.2026), mit Anruf im Auto ungeprüft.
  *                                        Es gilt die zuletzt gemeldete Instanz; ändert sich während des Anrufs etwas,
- *                                        gilt das Neue. Ins Protokoll kommt nur, dass es sie gibt, nie der Name selbst
+ *                                        gilt das Neue. Ins Protokoll kommt nur, dass es sie gibt, nie der Name selbst.
+ *                                        Seit 1.9.9 nach jedem Anruf, wie viele Meldungen von VoiceCall kamen und ob die
+ *                                        Karte Name oder Nummer hatte (am 18.12.2026 hatte sie bei drei Anrufen keins)
  * Spielt Musik? CarPlay meldet es; sonst: die Spielzeit läuft weiter (in den letzten PLAY_MS).
  * Eilige Änderungen (ein Druck auf die BC-Taste, ein neues Cover) meldet onUrgent(), damit die Karte nicht erst auf
  * ihren Takt wartet.
@@ -301,9 +303,11 @@ class Info {
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
         this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null; this.seen = {};
         // Anruf (seit 1.9.7): Zustand seit at; start: Beginn des Gesprächs (0: keins), end/talked: zuletzt beendetes
-        this.call = { state: 'idle', name: '', number: '', from: -1, at: 0, start: 0, end: 0, talked: 0 };
+        this.call = { state: 'idle', name: '', number: '', from: -1, at: 0, start: 0, end: 0, talked: 0, had: {} };
         // Name und Nummer je Instanz von VoiceCall (seit 1.9.8): { name, number, at: zuletzt geändert }
         this.voice = VOICES.map(() => ({ name: '', number: '', at: 0 })); this.voiceSeen = {};
+        // Meldungen von VoiceCall: alle (voiceN) und bis zum Ende des letzten Anrufs (voiceAt)
+        this.voiceN = 0; this.voiceAt = 0;
         this.onUrgent = null;
         this.cover = new Cover({ log: this.log, onChange: () => { this.rev++; this._urgent(); } });
     }
@@ -413,27 +417,36 @@ class Info {
             if (c.state !== 'idle' && ((c.name && c.name !== k.name) || (c.number && c.number !== k.number))) {
                 if (c.name) k.name = c.name;
                 if (c.number) k.number = c.number;
-                this.rev++; this._urgent();
+                this._had(); this.rev++; this._urgent();
             }
             return;
         }
+        let tail = '';
         if (c.state === 'idle') {
             k.talked = k.start ? now - k.start : 0; k.end = now; k.start = 0;
+            // nur ob, nicht wer: Meldungen von VoiceCall seit dem letzten Anruf, und hatte die Karte Name oder Nummer
+            if (was !== 'idle') {
+                const n = this.voiceN - this.voiceAt, had = [k.had.name ? 'Name' : '', k.had.number ? 'Nummer' : ''].filter((x) => x).join(' und ');
+                tail = ', VoiceCall ' + n + (n === 1 ? ' Meldung' : ' Meldungen') + ', Karte ' + (had ? 'mit ' + had : 'ohne Name und Nummer');
+                this.voiceAt = this.voiceN;
+            }
         } else {
             // ein neuer Anruf (vorher keiner, oder er hing): Name und Nummer neu, die Dauer von vorn
-            if (was === 'idle') { k.name = c.name; k.number = c.number; k.start = 0; k.end = 0; k.talked = 0; }
+            if (was === 'idle') { k.name = c.name; k.number = c.number; k.start = 0; k.end = 0; k.talked = 0; k.had = {}; }
             else { if (c.name) k.name = c.name; if (c.number) k.number = c.number; }
             if ((c.state === 'active' || c.state === 'held') && !k.start) k.start = now;
         }
-        k.state = c.state; k.at = now;
-        this.log.info('telefon: ' + CALL_TEXT[c.state] + who + (c.state === 'idle' && k.talked ? ', Gespräch ' + Math.round(k.talked / 1000) + ' s' : ''));
+        k.state = c.state; k.at = now; this._had();
+        this.log.info('telefon: ' + CALL_TEXT[c.state] + who + (c.state === 'idle' && k.talked ? ', Gespräch ' + Math.round(k.talked / 1000) + ' s' : '') + tail);
         this.rev++; this._urgent();
     }
     /** Name oder Nummer einer Instanz von VoiceCall; kommt sie während eines Anrufs, steht sie gleich auf der Karte */
     voiceFeed(i, key, v) {
         try {
             const x = this.voice[i], t = textOf(v, key === 'name' ? 60 : 40), now = this.clock();
-            if (!x || x[key] === t) return;
+            if (!x) return;
+            if (!this.voiceN++) this.log.info('telefon: erste Meldung von VoiceCall (' + VOICES[i] + ' ' + key + ', ' + (t ? 'mit Inhalt' : 'leer') + ')');
+            if (x[key] === t) return;
             x[key] = t; x.at = now;
             if (t && !this.voiceSeen[key]) {
                 this.voiceSeen[key] = true;
@@ -445,9 +458,11 @@ class Info {
             // wartender Anruf (andere Instanz) überschreibt den Gesprächspartner nicht
             if (k.state === 'active' || k.state === 'held') { if (!t || ((k.name || k.number) && k.from !== i)) return; }
             const c = this._caller();
-            if (c.name !== k.name || c.number !== k.number) { k.name = c.name; k.number = c.number; k.from = c.i; this.rev++; this._urgent(); }
+            if (c.name !== k.name || c.number !== k.number) { k.name = c.name; k.number = c.number; k.from = c.i; this._had(); this.rev++; this._urgent(); }
         } catch (e) { this.log.warn('telefon: ' + (e && e.message)); }
     }
+    /** merkt sich, ob die Karte während des Anrufs Name oder Nummer hatte (fürs Protokoll nach dem Anruf) */
+    _had() { const k = this.call; if (k.name) k.had.name = true; if (k.number) k.had.number = true; }
     /** wer laut VoiceCall anruft: die zuletzt geänderte Instanz mit Name oder Nummer */
     _caller() {
         let i = -1;

@@ -56,7 +56,7 @@ const { Acc } = require('./acc');
 const { Ahead } = require('./ahead');
 const Warm = require('./warm');
 
-const VERSION = '1.9.8';
+const VERSION = '1.9.9';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -344,7 +344,16 @@ function makeCore(host) {
         if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();
     });
-    setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
+    // neue Fahrt (das Auto wird wieder fahrbereit, BMWs Zustand 10): Tempomat und Fahrzeug davor zählen ihre Zeilen im
+    // Protokoll von vorn (seit 1.9.9; die App läuft oft über mehrere Fahrten, am 18.12.2026 war die zweite schon stumm)
+    let condWas = null;
+    function driveCheck() {
+        const c = car.data().condition;
+        if (typeof c !== 'number') return;
+        if (c === 10 && condWas !== null && condWas !== 10) { acc.newDrive(); ahead.newDrive(); }
+        condWas = c;
+    }
+    setInterval(() => { try { driveCheck(); decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
     // Die Suche im Katalog des Head Units (accscan.js, 1.8.4 bis 1.9.7) läuft seit 1.9.8 nicht mehr: Tempomat, Solldruck,

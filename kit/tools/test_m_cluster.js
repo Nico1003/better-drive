@@ -1930,7 +1930,7 @@ check('Suche nach dem Fahrzeug davor (seit 1.9.7): Werte von displayGapInformati
     // die Suche hat eine neue Fassung: läuft im Auto einmal neu
     assert(/^[0-9a-f]{8,}$/.test(A.PRINT), A.PRINT);
 });
-check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.2026 gedeutet, Platz nach Abstand in Sekunden, kurz gehalten, Protokoll kurz', () => {
+check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus den QR-Logs vom 16. und 18.12.2026 gedeutet, Platz nach Abstand in Sekunden, kurz gehalten, Protokoll kurz und je Fahrt', () => {
     const Ah = require(path.join(APP, 'ahead'));
     const b = Ah.brief({ cRCDataFrontVehicle: 3, aLIVDataFrontVehicle: 4, frontVehicleObjectID: 7, frontVehicleGapX: 250, qualifierEventDataFunctionFrontVehicle: 'EVENT_DATA_AVAILABLE' });
     assert.deepStrictEqual(b, { id: 7, x: 250, q: 'EVENT_DATA_AVAILABLE' });
@@ -1958,6 +1958,12 @@ check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.202
     // im Auto mit ACC auf Stufe 3 (14 Werte, Auto davor 9 m/s): das Auto steht dann im Mittel am Ende der 3 Streifen
     const q3 = [247, 226, 212, 217, 222, 224, 217, 202, 201, 217, 216, 208, 220, 207].map((x) => Ah.placeOf(x / 10, 33)).reduce((s1, x) => s1 + x, 0) / 14;
     assert(q3 > 2.8 && q3 < 3.3, 'Stufe 3 aus dem Log: ' + q3);
+    // 18.12.2026 auf der Autobahn, ACC Stufe 3, gleichmäßig hinter einem Auto (17:44 bis 17:46, x weiter als 50 m): seit 1.9.9
+    // auch dort am Ende der 3 Streifen (1.9.8: im Mittel 2,8)
+    const hw = [[613, 111], [588, 110], [600, 109], [599, 110], [599, 109], [596, 109], [625, 109], [604, 109], [605, 111]];
+    const q3h = hw.map((x) => Ah.placeOf(x[0] / 10, x[1])).reduce((s1, x) => s1 + x, 0) / hw.length;
+    assert(q3h > 2.9 && q3h < 3.1, 'Stufe 3 auf der Autobahn: ' + q3h);
+    assert.deepStrictEqual([Ah.GAP_0, Ah.GAP_S], [5, [0.9, 1.35, 1.8, 2.25]]);
     // Klasse: abonniert, Zustand, kurz gehalten, veraltet
     const logs = [], clk = { t: 1000 }, w = {}, places = [];
     let accSt = null, kmh = 33;
@@ -1979,7 +1985,7 @@ check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.202
         w.h.GapVehicleDrivingAhead({ statusMeasurementVehicleDrivingAhead: d ? 'ELEMENT__GEMESSEN' : 'KEIN_ELEMENT_GEMESSEN', gapVehicleDrivingAhead: d ? Math.min(252, Math.round(d * 5)) : 253 });
     };
     send(0); assert.strictEqual(a.state().on, false); assert.strictEqual(a.add(A3).car, null, 'Schnittstelle sagt keins, FASuS zählt nicht');
-    send(24.7); assert(Math.abs(a.add(A3).car - 3.73) < 0.02, String(a.add(A3).car)); assert.strictEqual(A3.car, undefined, 'Zustand von acc.js verändert');
+    send(24.7); assert(Math.abs(a.add(A3).car - Ah.placeOf(24.7, 33)) < 1e-9 && a.add(A3).car > 3.5, String(a.add(A3).car)); assert.strictEqual(A3.car, undefined, 'Zustand von acc.js verändert');
     send(0, 100); assert(a.add(A3).car > 3, 'kurz verloren: schon weg'); send(0, Ah.HOLD_MS + 50); assert.strictEqual(a.add(A3).car, null, 'zu lange gehalten');
     send(20); clk.t += Ah.FRESH_MS + 1; assert.strictEqual(a.state(), null, 'veraltet'); assert.strictEqual(a.add(A3).car, 3);
     // "weiter als 50 m" auf der Autobahn: nie näher als das Ende des Teppichs
@@ -1998,6 +2004,10 @@ check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.202
     assert.strictEqual(logs[2], 'vorne: kein Fahrzeug (gap 253, x 4093) | ACC an, 3 Striche, Ziel ja, 35 km/h'); assert.strictEqual(places[places.length - 1], null);
     for (let i = 0; i < 400; i++) send(i % 2 ? 40 : 0, 1000);
     assert(a.lines === Ah.MAX_LOG && logs.length === Ah.MAX_LOG - 3, 'nicht begrenzt: ' + logs.length);
+    // neue Fahrt (seit 1.9.9): wieder Zeilen, gleich die erste Messung; die ersten Werte der Felder nicht noch einmal
+    a.newDrive(); send(40, 1000); assert.strictEqual(logs.length, Ah.MAX_LOG - 2); assert(/^vorne: 40,0 m, Platz /.test(logs[logs.length - 1]), logs[logs.length - 1]);
+    for (let i = 0; i < 400; i++) send(i % 2 ? 40 : 0, 1000);
+    assert.strictEqual(logs.length, 2 * Ah.MAX_LOG - 3); assert.strictEqual(logs.filter((l) => /erstes/.test(l)).length, 0, 'erste Werte noch einmal');
     assert(logs.every((l) => /^vorne: /.test(l) && l.length <= 120), logs.filter((l) => l.length > 120).join(' | '));
     // kaputte Werte, kein Tempomat-Objekt: wirft nicht
     const l2 = [], b2 = new Ah.Ahead({ log: { info: (m) => l2.push(m), warn: (m) => l2.push('W ' + m) }, signals, acc: null });
@@ -2007,7 +2017,7 @@ check('Fahrzeug davor (seit 1.9.8, ahead.js): Werte aus dem QR-Log vom 16.12.202
     const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), sg = app.signals['de.bmw.dass.GapVehicleAhead'];
     assert(sg && sg._optional && sg.GapVehicleDrivingAhead === 's' && sg.DataFrontVehicle === 's' && sg.DataFrontVehicleExtended === 's', JSON.stringify(sg));
     const ms = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
-    assert(/acc: ahead\.add\(acc\.state\(\)\)/.test(ms) && /ahead\.onPlace = \(place\) => kombi\.carNow\(place\)/.test(ms) && /ahead\.start\(\)/.test(ms), 'main.js reicht es nicht weiter');
+    assert(/acc\.newDrive\(\); ahead\.newDrive\(\)/.test(ms) && /c === 10 && condWas !== null && condWas !== 10/.test(ms) && /driveCheck\(\); decide\(\)/.test(ms) && /acc: ahead\.add\(acc\.state\(\)\)/.test(ms) && /ahead\.onPlace = \(place\) => kombi\.carNow\(place\)/.test(ms) && /ahead\.start\(\)/.test(ms), 'main.js reicht es nicht weiter');
 });
 check('Telefon im Katalog (seit 1.9.7): Felder von ConnectivityAggregator mit Typen, Werten und Teilen, andere Schnittstellen der Telefonie, kurz', () => {
     const A = require(path.join(APP, 'accscan'));
@@ -2069,7 +2079,7 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     // aufgelegt: CALL_END_MS lang "beendet" mit der Dauer, dann nichts
     feed(0);
     assert.deepStrictEqual(call(), { state: 'ended', name: '', number: '', ms: 71000 });
-    assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, Gespräch 71 s');
+    assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, Gespräch 71 s, VoiceCall 0 Meldungen, Karte ohne Name und Nummer', 'wie am 18.12.2026');
     clk.t += Info.CALL_END_MS - 10; assert(call() && call().state === 'ended');
     clk.t += 20; assert.strictEqual(call(), null, 'beendet zu lange');
     // neuer Anruf mit Name, die Nummer kommt nach: neu gezählt; im Protokoll nur, dass es einen Namen gibt
@@ -2079,7 +2089,7 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     const u = urgent; feed({ aggregatedCallState: 'INCOMING', callerName: 'Anna Schmidt', number: '0171 2' });
     assert.strictEqual(call().number, '0171 2'); assert.strictEqual(urgent, u + 1, 'Nummer nicht eilig');
     // nicht angenommen: gleich weg (kein "beendet" ohne Gespräch)
-    feed(0); assert.strictEqual(call(), null, 'verpasster Anruf als beendet');
+    feed(0); assert.strictEqual(call(), null, 'verpasster Anruf als beendet'); assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, VoiceCall 0 Meldungen, Karte mit Name und Nummer');
     // klingelt ohne Ende (eine Meldung fehlt): nach CALL_STALE_MS kein Anruf mehr; danach zählt "Gespräch" als neuer
     feed({ aggregatedCallState: 1, callerName: 'Bernd' }); clk.t += Info.CALL_STALE_MS - 1; assert.strictEqual(call().state, 'ringing');
     clk.t += 2; assert.strictEqual(call(), null, 'hängt');
@@ -2093,7 +2103,9 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     assert.deepStrictEqual(Object.keys(voice), Info.VOICES); assert.deepStrictEqual(Object.keys(voice.Call1), ['name', 'number']);
     [['Anna', 'Anna'], [Buffer.from('Jörg', 'utf8'), 'Jörg'], [{ value: ' Eva\u0000 ' }, 'Eva'], [{ len: 3, data: { text: 'Max' } }, 'Max'], [7, ''], [null, ''], [undefined, ''], [{}, '']]
         .forEach((q) => assert.strictEqual(Info.textOf(q[0], 60), q[1], JSON.stringify(q[0])));
-    const n1 = il.length; voice.Call1.name(''); voice.Call1.number(''); assert.strictEqual(il.length, n1, 'leere Felder im Protokoll'); assert.strictEqual(call(), null);
+    // seit 1.9.9 einmal, dass VoiceCall überhaupt meldet (auch leer), nie der Inhalt
+    const n1 = il.length; voice.Call1.name(''); voice.Call1.number('');
+    assert.deepStrictEqual(il.slice(n1), ['telefon: erste Meldung von VoiceCall (Call1 name, leer)'], 'leere Felder im Protokoll'); assert.strictEqual(call(), null);
     // der Name kommt kurz nach dem Klingeln: gleich auf der Karte
     feed('INCOMING'); assert.deepStrictEqual(call(), { state: 'ringing', name: '', number: '', ms: null });
     let u2 = urgent; clk.t += 200; voice.Call1.number('+49 171 2345678'); assert.strictEqual(call().number, '+49 171 2345678');
@@ -2105,14 +2117,17 @@ check('Anruf (seit 1.9.7, info.js): aggregatedCallState abonniert, als Zahl oder
     // BMW leert die Felder vor dem Auflegen: der Name bleibt bis zum Ende stehen
     voice.Call1.name(''); voice.Call1.number(''); assert.strictEqual(call().name, 'Anna Schmidt');
     feed('DISCONNECTED'); assert.deepStrictEqual([call().state, call().name], ['ended', 'Anna Schmidt']);
+    // nach dem Anruf: wie viele Meldungen von VoiceCall seit dem letzten Anruf, ob die Karte Name und Nummer hatte
+    assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, Gespräch 5 s, VoiceCall 8 Meldungen, Karte mit Name und Nummer');
     clk.t += 60000;
     // der Name ist schon da, wenn es klingelt; danach ein Anruf ohne Namen: nicht der alte
     voice.Call1.name('Clara'); feed('INCOMING'); assert.strictEqual(call().name, 'Clara'); feed('DISCONNECTED'); clk.t += 60000;
     feed('INCOMING'); clk.t += 100; voice.Call1.name(''); voice.Call1.number('0171 9'); assert.deepStrictEqual([call().name, call().number], ['', '0171 9'], 'alter Name bei neuem Anrufer');
     feed('DISCONNECTED');
     // im Protokoll nie Name oder Nummer, nur dass sie kommen
-    const vl = il.filter((l) => /VoiceCall/.test(l));
-    assert.deepStrictEqual(vl, ['telefon: VoiceCall Call1 meldet eine Nummer (15 Zeichen, Text)', 'telefon: VoiceCall Call1 meldet einen Namen (12 Zeichen, Text)'], vl.join(' | '));
+    assert.strictEqual(il[il.length - 1], 'telefon: kein Anruf, VoiceCall 2 Meldungen, Karte mit Name und Nummer');
+    const vl = il.filter((l) => /VoiceCall [^0-9]/.test(l));
+    assert.deepStrictEqual(vl, ['telefon: erste Meldung von VoiceCall (Call1 name, leer)', 'telefon: VoiceCall Call1 meldet eine Nummer (15 Zeichen, Text)', 'telefon: VoiceCall Call1 meldet einen Namen (12 Zeichen, Text)'], vl.join(' | '));
     assert(!il.some((l) => /Clara|Bernd|0171 9|2345678/.test(l)) && !il.some((l) => /^WARN/.test(l)), il.join(' | '));
     // im Manifest, optional
     const sg = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).signals, mv = sg[Info.IF.voice], man = sg[Info.IF.tel];
@@ -2300,6 +2315,10 @@ check('Abstandstempomat (seit 1.8.6): FASuS immer abonniert, jede Änderung ohne
     for (let i = 0; i < 100; i++) handlers[FIELD](v(i, i));
     assert.strictEqual(logs.filter((l) => /^acc: \{/.test(l)).length, 60, 'mehr als 60 Zeilen');
     assert(logs.some((l) => /nicht mehr im Protokoll/.test(l)));
+    // seit 1.9.9 je Fahrt: newDrive gibt wieder 60 Zeilen (am 18.12.2026 war die zweite Fahrt stumm)
+    acc.newDrive(); for (let i = 0; i < 100; i++) handlers[FIELD](v(200 + i, i));
+    assert.strictEqual(logs.filter((l) => /^acc: \{/.test(l)).length, 120); assert.strictEqual(logs.filter((l) => /nicht mehr im Protokoll/.test(l)).length, 2);
+    assert.strictEqual(acc.n, 202, 'Werte gezählt');
     assert.strictEqual(compact({ a: { counterX: 1, b: 2 } }), '{"a":{"b":2}}');
     // ohne signals: nichts, kein Fehler
     new Acc({ log }).start();
@@ -2473,6 +2492,8 @@ check('Abstandstempomat wie BMW (seit 1.9.1, Auto nur bei erfasstem Fahrzeug sei
     // näher, nie ein Sprung (auch nicht zwischen den beiden Formeln bei 4)
     assert(/fi > k0 - 1\.0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC), 'Teppich nicht von unten');
     assert(/yb = barTop\(4\.0 - min\(u_car, 4\.0\)\) - 3\.6, sc = min\(\(36\.0 \+ \(yb - 51\.0\) \* 0\.45\) \/ 35\.28, 1\.45\)/.test(Wg.FS_ACC) && /sc = 5\.0 - u_car; yb = 3\.4 \+ 46\.0 \* sc/.test(Wg.FS_ACC), 'Shader rechnet anders als carPose');
+    // ohne Auto davor kein dunkler Fleck über dem Teppich (seit 1.9.9): der Grund läuft über dem Teppich aus, mit dem Auto voll
+    assert(/float keep = mix\(clamp\(\(p\.y - topY \+ 12\.0\) \/ 12\.0, 0\.0, 1\.0\), 1\.0, clamp\(u_cf, 0\.0, 1\.0\)\);/.test(Wg.FS_ACC) && /u_bg \* keep \*/.test(Wg.FS_ACC), 'Grund ohne Auto');
     for (let q = 0.5; q < 4.55; q += 0.01) { const p1 = Wg.carPose(q), p2 = Wg.carPose(q + 0.01); assert(p2.yb < p1.yb && p2.sc <= p1.sc && p1.yb - p2.yb < 0.6 && p1.sc - p2.sc < 0.02, 'Sprung bei ' + q.toFixed(2)); }
     assert(Math.abs(Wg.carPose(4).sc - 1) < 1e-9 && Math.abs(Wg.carPose(4.0001).yb - Wg.carPose(4).yb) < 0.01);
     // Shader: GLSL ES 1.00 ohne Reste, keine Namen des Renderers
