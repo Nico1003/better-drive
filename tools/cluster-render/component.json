@@ -1,7 +1,7 @@
 {
   "id": "cluster-render",
   "kind": "tool",
-  "version": "0.9.1007",
+  "version": "0.9.1014",
   "title": "Cluster-Renderer (M Kombi)",
   "description": "Eigene Fassung des Cluster-Renderers für die M Kombi: Waze-Karte bis 1632 x 720 (Vollbild 1:1 scharf) und eine Maske, mit der die App die Karte genau auf ihr Innenfenster zuschneidet. Sonst wie das Original von robertnisipeanu (idrive-apps).",
   "mguHmi": [

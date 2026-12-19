@@ -25,7 +25,8 @@
  *     time are the recorded ones, those of each input (aapd.conf, which a
  *     copy is made from) too, and the plan and each copy only while their
  *     SHA-256 are. A plan that could not be made: {v, enabled, needsPlan,
- *     args, error, build (the target's GNU build-id then, null without
+ *     args, error, failed (a plan was tried and failed, not only waiting
+ *     to be planned), build (the target's GNU build-id then, null without
  *     one)}.
  *
  * In /run (gone at every head-unit start), written by arm() before the
@@ -132,12 +133,13 @@ function writeWhole(file, data, mode, sync) {
 }
 
 /* The record as written (v 1; v 2 for a plan releases before 0.14.19 must
- * not arm; v 3 for one releases before this one must not arm: an aapd plan
- * with a redirect), or null. */
+ * not arm; v 3 for one releases before 0.14.20 must not arm: an aapd plan
+ * with a redirect; v 4 for one releases before this one must not arm: a
+ * carplay plan with a cp-view line), or null. */
 function readRecord(name) {
     var r = null;
     try { r = JSON.parse(fs.readFileSync(paths(name).record, 'utf8')); } catch (e) { return null; }
-    return r && typeof r === 'object' && (r.v === 1 || r.v === 2 || r.v === 3) ? r : null;
+    return r && typeof r === 'object' && (r.v === 1 || r.v === 2 || r.v === 3 || r.v === 4) ? r : null;
 }
 
 /* Whether the record describes the target and its inputs as they are now,
@@ -244,11 +246,12 @@ function makePlan(name, args, timeoutMs, cb) {
         var proven = sum.coding === 'ok' && same && prior.proven === true && prior.trial !== true &&
             (prior.enabled === true || prior.by === 'user');
         var onTrial = !proven;
-        /* v 3 (sum.record 3, every aapd plan): a plan only this release's
+        /* v 4 (sum.record 4, a carplay plan with a cp-view line) and v 3
+         * (sum.record 3, every aapd plan): a plan only this release's
          * library applies whole, which no earlier release reads. v 2: a
          * plan made while the coding could not be read, which releases
          * before 0.14.19 must not arm: their readRecord reads v 1 only. */
-        var rec = { v: sum.record === 3 ? 3 : sum.coding === 'unreadable' ? 2 : 1, enabled: true, target: t.target, ino: st1.ino, size: st1.size, mtime: st1.mtime.getTime(), sha256: sum.sha256,
+        var rec = { v: sum.record === 3 || sum.record === 4 ? sum.record : sum.coding === 'unreadable' ? 2 : 1, enabled: true, target: t.target, ino: st1.ino, size: st1.size, mtime: st1.mtime.getTime(), sha256: sum.sha256,
             build: sum.build, version: sum.version, planSha256: sum.planSha256, edits: sum.edits, writes: sum.writes, args: args,
             inputs: inputs, copies: copies, proven: proven, trial: onTrial, at: new Date().toISOString() };
         if (sum.rev) rec.rev = sum.rev;
@@ -295,13 +298,15 @@ function adopt(name) {
 
 /* A plan that could not be made: the record keeps the arguments and why,
  * enabled, with no plan, so nothing is armed and the next try (the
- * watcher at the next head-unit start, the Patch button) plans it. */
-function planFailed(name, args, why) {
+ * watcher at the next head-unit start, the Patch button) plans it.
+ * failed: a plan was tried and failed (why is its error), as opposed to
+ * one only waiting to be planned. */
+function planFailed(name, args, why, failed) {
     var t = TARGETS[name], p = paths(name);
     /* A plan left that cannot be removed is never used: the record names no plan. */
     try { fs.unlinkSync(p.plan); } catch (e) {}
     ensureDir(STATE_DIR);
-    writeWhole(p.record, JSON.stringify({ v: 1, enabled: true, needsPlan: true, target: t.target, args: args, error: why, build: buildOf(t.target),
+    writeWhole(p.record, JSON.stringify({ v: 1, enabled: true, needsPlan: true, target: t.target, args: args, error: why, failed: failed === true, build: buildOf(t.target),
         at: new Date().toISOString() }) + '\n');
 }
 
@@ -455,8 +460,11 @@ function result(name) {
 
 /* A plan's edits ([{name, va, stock, patched}]), redirects ([[from, to]])
  * and build-id, or { err }. */
+/* A cp-view line's facts after its two files and the library's build-id
+ * (cinemo_view_locate.js FACTS). */
+var VIEW_FACTS = 30;
 function parsePlan(text) {
-    var lines = text.split('\n'), edits = [], redirects = [], id = null, ended = false;
+    var lines = text.split('\n'), edits = [], redirects = [], id = null, ended = false, view = null;
     if (lines.pop() !== '' || lines[0] !== 'wocplan 1') return { err: 'not a version 1 plan' };
     for (var i = 1; i < lines.length; i++) {
         var f = lines[i].split(' ');
@@ -464,10 +472,12 @@ function parsePlan(text) {
         if (f[0] === 'build-id' && f.length === 2) id = f[1];
         else if (f[0] === 'edit' && f.length === 5) edits.push({ name: f[1], va: parseInt(f[2], 16), stock: Buffer.from(f[3], 'hex'), patched: Buffer.from(f[4], 'hex') });
         else if (f[0] === 'redirect' && f.length === 3 && f[1][0] === '/' && f[2][0] === '/') redirects.push([f[1], f[2]]);
+        else if (f[0] === 'cp-view' && f.length === 4 + VIEW_FACTS && !view && f[1][0] === '/' && f[2][0] === '/' &&
+                 f.slice(3).every(function (x) { return /^[0-9a-f]+$/.test(x); })) view = { conf: f[1], state: f[2], build: f[3] };
         else if (f[0] === 'end' && f.length === 2 && Number(f[1]) === edits.length) ended = true;
         else return { err: 'bad line ' + (i + 1) };
     }
-    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects } : { err: 'cut short' };
+    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects, view: view } : { err: 'cut short' };
 }
 
 /* Parses `systemctl show` properties for one unit into run identity and state. */
@@ -536,5 +546,6 @@ module.exports = {
     TARGETS: TARGETS, paths: paths, readRecord: readRecord, current: current, kind: kind, describes: describes, update: update,
     makePlan: makePlan, refusal: refusal, refusalConflict: refusalConflict, armError: armError, adopt: adopt, planFailed: planFailed, buildOf: buildOf, disable: disable, remove: remove, arm: arm, armed: armed, disarm: disarm, result: result, memState: memState,
     patchId: patchId, runningId: runningId, runsCurrent: runsCurrent, parsePlan: parsePlan, parseShow: parseShow,
+    unitProps: unitProps, uidOf: uidOf,
     LIB: LIB, RUN_DIR: RUN_DIR,
 };

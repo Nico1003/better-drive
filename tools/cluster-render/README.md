@@ -224,11 +224,24 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 
 - The cap starts at the ceiling: `upload_kb_per_s` (5500 KB/s), or the
   remembered ceiling below it. When the link shows congestion (a shown
-  scene removed, heartbeat replies stalling, refused or slow flushes) it
+  scene removed, heartbeat replies stalling or slow, the display not
+  taking data, refused or slow flushes) it
   steps down by 500 KB/s, to 2000 KB/s at the least, and recovers slowly, up
   to the ceiling. A shown scene the KOMBI removes while the cap is above
   4000 KB/s lowers the ceiling for the rest of the drive. Clients get a
   `budget` event when the cap changes.
+- **Link loss.** The renderer watches for the display service to disappear
+  within 5 s of a heartbeat silence while a target is shown. That target
+  must have written during active upload in the last second or shown two
+  video updates at most a second apart, the last within 3 s of the silence
+  report. The report itself takes at least 2 s. This includes video on the
+  HUD even when the cluster map is off. HUD writes give no congestion points.
+  If the display stays away for 2 min with the head unit awake, the loss
+  counts as a removal. Sleep or a return within 2 min cancels the wait.
+  A step down without a removal in the 30 s before the loss counts toward
+  the same loss, so the cap falls just once. A pending loss is kept in
+  `upload-ceiling.lost` beside the remembered ceiling and counted at the
+  next start within 10 min if the head unit restarts during the wait.
 - **Remembered ceiling.** A removal also lowers the ceiling for later
   drives to one step below the level it came at, kept in
   `/var/opt/cluster-render/state/upload-ceiling`. After 3 clean drives at
@@ -243,9 +256,23 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   cluster). On a removal, and when the display service goes away while a
   target is shown, the 30 s before it second by second: KB written, budget
   holds, offer-to-flush time and the deepest TCP send queue on the head
-  unit with its peer; once a minute, a summary of the same. In the car
-  logs none of these rose reliably before a removal, so none steers the
-  cap.
+  unit with its peer; once a minute, a summary of the same. With them, on
+  iDrive 7:
+  - The TCP connection the writes go over (the one whose send queue held
+    the most in a second of writes), read from `/proc/net/tcp` every
+    100 ms while writes go (`src/link_probe.h`): how low its queue came,
+    how long it went without draining to 16 KB, its retransmission
+    timeouts in a row, time with a window probe pending, and its
+    congestion window.
+  - The head unit's TCP segments retransmitted (`/proc/net/snmp`).
+  - The slowest reply to a DCSM heartbeat.
+
+  A second with a sign a healthy link does not show is evidence that the
+  link to the display falls behind (3 points, as a heartbeat silence; two
+  within 30 s step the cap down): a heartbeat reply of 500 ms to 1.5 s
+  (14-40 ms on a test unit at full upload; slower ones are left to the
+  heartbeat silence), a retransmission timeout on that
+  connection, or window probes pending 500 ms or more in the second.
 - Within the cap the top layers write first. A video frame whose exact
   write the budget cannot cover (on the HUD: while the cluster's writes
   wait, below) goes as packed 4x4 blocks (with `pan_blocks`), the exact
@@ -303,6 +330,44 @@ why it is what it is, and the remembered ceiling.
 every layer has written since the start (`upload: bytes=… frames=…
 holds=…`), rewritten each second something is written, for the upload's
 rate a second.
+
+### Stage timing
+
+`/run/cluster-render/stages.txt` shows where the video layers' uploads
+spend their time, in windows of 10 s. It holds the last 30 windows that had
+any upload or flush, oldest first, a blank line between them, and is
+rewritten as each window closes. It lives in RAM and "Save logs" collects
+it with the other files of `/run/cluster-render`. A window:
+
+```
+window: unix=1797606266 ms=10000 frames=287 writes=290 bytes=31457280 loop_cpu_ms=1734
+take: n=287 wall_mean=812 wall_p95=1203 wall_max=2101 cpu_mean=800 cpu_p95=1190 cpu_max=2080
+tiles: n=290 ...
+pack: n=12 ... pool_mean=4100 pool_p95=5200 pool_max=6020
+```
+
+- `window:` the time of day it closed (`unix`, seconds), its length in ms,
+  the new frames and the writes (frames, settled tiles, the exact atlas
+  coming back) that flushes carried, their bytes, and the CPU time of the
+  service's loop thread over the window.
+- One line a step that ran in the window: `n` samples, then the mean, 95th
+  percentile and largest of their wall time (`wall_…`) and of the CPU time
+  of the loop thread they ran on (`cpu_…`), all in µs. The 95th percentile
+  is taken from the window's first 4096 samples of a step; the count, mean
+  and largest from all of them.
+
+| Step | What it times |
+|---|---|
+| `take` | copying a frame into the layer, rounding its levels on the way (one pass): out of its shared slot when the layer stages it, or out of the client's message or slot when it arrives |
+| `tiles` | comparing the frame with what the buffer holds, 64x64 tile by tile, and planning the write (whole, rects, quiet tiles); also the packed picture's comparison and held tiles' check |
+| `trim` | narrowing a map's planned rects to the bytes that differ (`map_updates`) |
+| `pack` | packing 4x4 blocks: the picture's blocks on the loop thread and two helpers, or with `always_packed` finding the blocks that changed and packing those; `pool_…` is the CPU time of every packing thread together |
+| `map` | the map's block dictionary and its diff with the bank written before (`map_updates`) |
+| `write` | handing the rects to the renderer (`setData`), each rect's rows gathered first |
+| `stage` | a layer's update once its frame clock and the budget let it go, the steps above included (`take` only for a frame from a shared slot); updates that find nothing to write count too |
+| `flush` | every target's flush to the display, all its layers' writes together |
+
+Timing costs a few clock reads a step and is always on.
 
 ### Layers
 
@@ -553,9 +618,11 @@ show it ([abi/ABI27.md](abi/ABI27.md)). A target's slot is a category and
 `id8_<target>_content` the content offered in it. An offered target is
 `parked` until the cluster shows it; the cluster shows some categories by
 itself (the middle, the HUD, and the head unit's own guiding panel) and a
-widget once it is picked in its widget menu. It takes a shown widget back on every layout
-change and shows it again 1 to 7 s later. There is no take-over and no
-guide hold, and `panel` does not exist (a layer on it is refused).
+widget once it is picked in its widget menu. On `23w50`, KOMBI takes back
+the shown widget on a layout change and leaves it parked. With `remember`,
+the service requests focus to restore the saved widget for the new layout.
+There is no take-over and no guide hold, and `panel` does not exist (a layer
+on it is refused).
 
 | Target | Category | Content | Size | Where |
 |---|---|---|---|---|
@@ -577,6 +644,23 @@ guide hold, and `panel` does not exist (a layer on it is refused).
   widget), `_layouts` (a mask of the cluster views it is shown in; 1 is
   ROAD) and `_focus` 1 (the cluster switches to the widget by itself
   when it is offered).
+- **Remember a widget.** Set `remember` to 1 on a layer of a dynamic widget
+  with `_focus = 0`. The default is 0. A visible layer that is ready or
+  prewarmed opts its target in, and `set` can change this while it is offered.
+  The service saves the last widget shown in each layout in
+  `/var/opt/cluster-render/state/widget-selection`; showing a dynamic widget
+  with no layer opted in clears that layout's entry. It asks the cluster for
+  the saved widget 300 ms after the first layout report of a new offer (start
+  or wake), a layout change, a release of the widget while a system overlay
+  hid it, the end of a static-focus pop-up that interrupted it, or the layer
+  opting in while the widget is parked. The request stays, the widget hidden
+  or not, until the cluster releases the shown widget, the layout changes,
+  another widget shows, the layer opts out, the offer stops or a static-focus
+  pop-up is offered. A refused request waits for the next of the moments
+  that ask for the widget. When the cluster reports `NotFocused` while the
+  widget is shown and then releases it, the driver picked another widget:
+  2 s later, unless it is focused again or the layout changes, that layout's
+  entry is cleared, at once if the offer ends or the layer opts out first.
 - **Your own widget.** A target is its keys: `id8_<name>_<field>` for any
   name of lowercase letters and digits, with the fields `category`,
   `content`, `scene_id`, `size`, `linger_ms`, `description`, `order`,

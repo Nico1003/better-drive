@@ -22,8 +22,12 @@
 # the backup's and the running copy's SHA-256, the patch record),
 # wifi.txt: CarPlay's Wi-Fi band as patchd last read it, each P2P
 # interface's /proc/net/dev counters and the kernel's last 802.1X and DHCP
-# lines for them, the aapd patch's status (aapd_patch.js status: its build,
-# edits and backups, and the cluster coding), and what logs_extra.js reads:
+# lines for them, wifi-power.txt: connman's lines about powering Wi-Fi and
+# P2P and starting its P2P group, the Wi-Fi driver's failures (a hung or
+# crashed chip, firmware that did not load, commands that timed out) and
+# the Internet uplink's lines about taking the car's Wi-Fi, the aapd
+# patch's status (aapd_patch.js status: its build, edits and backups, and
+# the cluster coding), and what logs_extra.js reads:
 # the patch records, the aapd boot recovery's state, the restart records the
 # boot step kept, the deploy tool's versions and state, and the cluster the
 # car is coded with, BMW's restart records, recmgr's crash table and the
@@ -155,6 +159,41 @@ P2P_LINES='(802_1X|DHCP)\[p2p-'
     [ -n "$LINES" ] || LINES=$(dmesg 2>/dev/null | grep -E "$P2P_LINES" | tail -n 60)
     if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
 } > "$DIR/wifi.txt"
+
+# The car's devicemanager switches the car's Wi-Fi off, and keeps it off,
+# when connman's Wi-Fi or P2P is not powered just after it powers them on:
+# connman's lines about its technologies and about starting its P2P group,
+# the Wi-Fi driver's failures, and the uplink's lines about taking and
+# giving back the car's Wi-Fi, over this boot (sleeps included). Only lines
+# of the connman functions that name a technology, power it on and off or
+# follow its radio's block, connman's P2P failures with their error, and
+# uplink lines that never name a network, each matched from the start of
+# the message: connman's other lines may carry the car's hotspot name.
+CONNMAN_LINES='^[^]]*\]: (src/technology\.c:(technology_(get|enable|disable)|__connman_technology_(enabled|disabled)|powered_changed|[a-z_]*rfkill[a-z_]*)\(\)|gsupplicant/supplicant\.c:[a-z_]*p2p[a-z_]*\(\) (P2P group add failure|Unable to start p2p group|Unable to set P2P Device configuration))'
+# The failure messages of the Broadcom (bcmdhd) and NXP (moal) drivers,
+# matched at the start of the message (after the journal's or dmesg's
+# prefix and the reporting function's name, if any). Once the chip is down
+# bcmdhd repeats a line for every command, so the first lines, which say
+# why, are kept with the last.
+DRIVER_LINES='^([^ ]+ +[0-9]+ [0-9:.]+ [^ ]+ kernel:|\[[^]]*\]) ([A-Za-z0-9_]+( ?[:,])? *)?(Event HANG sen[dt] up|HANG was sent up earlier|TRAP occurred|FW TRAP has occurred|dongle is not up|(bus|BUS) is (down|DOWN)|'"'"'?[Rr]esumed on timeout|dhd_bus_init failed|failed to download firmware|p2p_ifdel failed|Set P2P in firmware failed|fail when driver hang|EVENT_FW_HANG_REPORT|==== FW DUMP|request_firmware(_nowait)?(\(\))? failed|FW download failure|Timeout cmd id|IOCTL timeout)'
+# ends N: the first N lines and the last N, with how many were left out
+ends() {
+    awk -v n="$1" 'NR <= n { print; next } { r[NR % n] = $0 }
+        END { s = n + 1; if (NR > 2 * n) { print "(" NR - 2 * n " lines left out)"; s = NR - n + 1 } for (i = s; i <= NR; i++) print r[i % n] }'
+}
+UPLINK_LINES='^[^]]*\]: wifi: (the unit woke|taking |giving |keeping |unblocked |waiting for the car|(wlan[0-9a-z]*|switched) (on|off)$|using the car|the car.s wpa_supplicant started again |the car.s Wi-Fi is off$|preparing for sleep)'
+{
+    echo "-- connman: Wi-Fi and P2P powered on and off, P2P failures (the last 300)"
+    LINES=$(journalctl -b -o short-precise --no-pager -u connman 2>/dev/null | grep -E "$CONNMAN_LINES" | tail -n 300)
+    if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
+    echo "-- kernel: Wi-Fi driver failures (the first 50 and the last 50)"
+    LINES=$(journalctl -k -b -o short-precise --no-pager 2>/dev/null | grep -E "$DRIVER_LINES" | ends 50)
+    [ -n "$LINES" ] || LINES=$(dmesg 2>/dev/null | grep -E "$DRIVER_LINES" | ends 50)
+    if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
+    echo "-- mgu-uplink: the car's Wi-Fi taken and given back (the last 200)"
+    LINES=$(journalctl -b -o short-precise --no-pager -u mgu-uplink 2>/dev/null | grep -E "$UPLINK_LINES" | tail -n 200)
+    if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
+} > "$DIR/wifi-power.txt"
 
 {
     echo "date: $(date 2>/dev/null)"

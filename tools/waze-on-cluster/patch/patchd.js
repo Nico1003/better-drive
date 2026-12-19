@@ -26,7 +26,9 @@
  * failure of it restarts the service, never the daemon, and its lines are
  * kept apart from the daemon's own log. It also reads which Wi-Fi band wireless CarPlay
  * runs on (wifi_band.js), from wpa_supplicant's D-Bus, which only root may
- * use, and reports it in its status.
+ * use, and reports it in its status. From its status reads it keeps the
+ * problem the Store shows on the tool's row (STATUS_FILE; PATCH.md "The
+ * Store's row").
  *
  * Protocol (newline-delimited JSON, one object per line):
  *   app -> patchd  {"cmd":"status"}
@@ -101,6 +103,18 @@
  *                                   is to be moved to them) and own_settings, or
  *                                   reason. own_settings (also in each status):
  *                                   whether any driver has own map settings.
+ *                  {"cmd":"carplay-view","colours":"auto"|"day"|"night","same_view":0|1}
+ *                                   (either or both) the colours of CarPlay's
+ *                                   cluster map (auto: the car's own day and
+ *                                   night), applied live, and whether the
+ *                                   cluster shows the same map view as the
+ *                                   head unit's screen, taken at the phone's
+ *                                   next connection; saved in
+ *                                   CARPLAY_VIEW_FILE and handed to the preload
+ *                                   (VIEW_SETTINGS); not held back by an
+ *                                   operation. carplay-view-reply carries ok
+ *                                   and carplay_view, or reason; every client
+ *                                   then gets a status
  *                  {"cmd":"capture-start"|"capture-stop"|"capture-status"}
  *                                   (capture-reply to the asker; every client gets
  *                                   ev capture, also once a second)
@@ -147,6 +161,14 @@
  *                    wifi: {band: "5" | "2.4", iface, freq (MHz)} while
  *                    CarPlay runs over Wi-Fi and its band is known, else
  *                    null (wifi_band.js); a status goes out when it changes
+ *                    carplay_view: {colours, same_view, dropped (the
+ *                    preload turned same_view off: CarPlay kept
+ *                    disconnecting; until it is ticked again), supported
+ *                    (the preload's hooks in carplay: true on, false off,
+ *                    null not known), hooks_why (why they are off, else
+ *                    null), panels_info (the same view the running or last
+ *                    connection got: 0|1, null for none yet)}; a status goes
+ *                    out when the preload's report changes
  *                    conflict: why the patch is not applied when the tool is
  *                    installed (a head unit that refuses our parts: "not
  *                    supported on this car (head unit: ...)"; a binary the
@@ -876,6 +898,95 @@ function cacheHit(t, entry) {
     return entry.st;
 }
 
+/* What the Store shows on the tool's row: mgu-updater reads the "problem"
+ * of STATUS_FILE. A problem is a patch the owner has on (its record
+ * enabled) that does not run because of this tool itself: its patcher
+ * fails, its plan could not be made, or arming it failed. A head
+ * unit or coding the patch refuses, any other conflict, a patch turned off
+ * (by the owner or by boot recovery), a change waiting for the next start
+ * and no Android Auto are not: the app shows those. Each read that
+ * concluded sets its patch's entry (one cut off by its timeout leaves it as
+ * it was); the daemon writes the file once both patches were read, and
+ * again only when the text changes. */
+var STATUS_FILE = path.join(STATE_DIR, 'status.json');
+var problems = null;   /* the daemon's entries by target name; the install hooks keep none */
+/* Boot recovery, the install hooks and the Patch buttons plan and arm
+ * outside patchd's reads: the daemon reads both patches again when a
+ * record or an arm error changed (problemFiles), checked this often. */
+var PROBLEM_POLL_MS = parseInt(process.env.WOC_PROBLEM_POLL_MS, 10) || 30000;
+function problemFiles() {
+    return statKey([CP, AA].reduce(function (a, t) { var p = inmem.paths(t.name); return a.concat(p.record, p.armError); }, []));
+}
+
+/* The message of a JavaScript error a text holds ("Error: Cannot find
+ * module 'x'": "Cannot find module 'x'"), else null. */
+function errorLine(text) {
+    var m = /^\s*(?:[A-Z]\w*)?Error(?: \[\w+\])?: (.+)$/m.exec(text || '');
+    return m ? m[1].trim() : null;
+}
+
+/* Why a patcher run failed by itself (it exited non-zero, not killed for
+ * its timeout): an exception it did not catch, or with nothing on stdout
+ * (out) the first line it wrote to stderr; null otherwise. */
+function patcherFailed(err, out, errOut) {
+    if (!err || typeof err.code !== 'number' || err.killed) return null;
+    var text = (errOut || '') + '';
+    return errorLine(text) || (out ? null : (text.trim().split('\n')[0] || '').replace(/^error:\s*/, '').trim() || 'exit code ' + err.code);
+}
+
+/* The problem of a plan still to make (its record): the error of a plan
+ * that failed (failed: inmem.js planFailed), none for one only waiting to be
+ * planned, or cut off by its timeout. */
+function planProblem(rec) {
+    var why = (rec.error || '') + '';
+    if (rec.failed !== true) return null;
+    if (/^Command failed: /.test(why)) return errorLine(why);
+    return 'could not be planned (' + why.split('\n')[0] + ')';
+}
+
+/* t's entry from its status read st: the problem, null for none, undefined
+ * when the read concluded nothing. */
+function problemOf(t, st) {
+    if (st.inconclusive) return undefined;
+    var rec = inmem.readRecord(t.name);
+    if (!rec || rec.enabled !== true || headUnit.refused()) return null;
+    if (st.failed) return st.failed;
+    return st.diskConflict ? null : st.fault || null;
+}
+
+/* The Store's line for the entries: one per patch, or one for both when
+ * they say the same. */
+function problemLine(p) {
+    if (p.carplay && p.carplay === p.aapd) return 'CarPlay and Android Auto patches not working: ' + p.carplay;
+    return [p.carplay ? 'CarPlay patch not working: ' + p.carplay : null, p.aapd ? 'Android Auto patch not working: ' + p.aapd : null]
+        .filter(Boolean).join('; ') || null;
+}
+
+/* STATUS_FILE with problem set to text (null: none), its other fields
+ * kept; written only when that changes, and removed when nothing is left. */
+function writeProblem(text) {
+    var o = null;
+    try { o = JSON.parse(fs.readFileSync(STATUS_FILE, 'utf8')); } catch (e) {}
+    if (!o || typeof o !== 'object' || Array.isArray(o)) o = {};
+    if ((o.problem || null) === text) return;
+    if (text) o.problem = text; else delete o.problem;
+    try {
+        if (Object.keys(o).length) saveFile(STATUS_FILE, JSON.stringify(o) + '\n');
+        else fs.unlinkSync(STATUS_FILE);
+        log(text ? 'the Store shows: ' + text : 'the Store shows no problem');
+    } catch (e) { log('writing ' + STATUS_FILE + ': ' + e.message); }
+}
+
+/* A status read of t ended with st: the Store's line follows it. While
+ * the other patch's read runs, that read writes the line for both. */
+function noteProblem(t, st) {
+    if (!problems) return;
+    var p = problemOf(t, st);
+    if (p !== undefined) problems[t.name] = p;
+    if ((t === CP ? aaInFlight : statusWaiters) || !(CP.name in problems && AA.name in problems)) return;
+    writeProblem(problemLine(problems));
+}
+
 /* Each status read's patch report, for the Store's usage statistics
  * (patch_report.js): on tmpfs, rewritten only when it changes. */
 var publishReport = patchReport.writer(HERE, function (m) { log(m); });
@@ -916,7 +1027,7 @@ function readState(cb, fresh, low) {
     if (statusWaiters) { statusWaiters.push(cb); return; }
     statusWaiters = [cb];
     var keyBefore = statusStatKey(CP);
-    patcherRead([PATCHER, 'status', '--target', TARGET, '--kombi', KOMBI], low, 15000, function (err, out) {
+    patcherRead([PATCHER, 'status', '--target', TARGET, '--kombi', KOMBI], low, 15000, function (err, out, errOut) {
         var text = (out || '') + '';
         publishReport(patchReport.parse(text));
         var known = /^known:\s+NO/m.test(text) ? false : true;
@@ -970,7 +1081,10 @@ function readState(cb, fresh, low) {
                         ours: es.ours, foreign: foreign, unreadable: !!(err && !text),
                         complete: !err && /^end:\s+complete$/m.test(text), _pid: 0 };
         st.diskConflict = conflict;
+        st.failed = patcherFailed(err, text, errOut);
+        if (err && !st.failed && (err.killed || err.signal || st.unreadable)) st.inconclusive = true;
         inmemOverlay(CP, st, low, function () {
+            noteProblem(CP, st);
             if (!st.unreadable && statusStatKey(CP) === keyBefore) cpCache = { st: st, key: keyBefore, pid: st._pid || 0 };
             var waiters = statusWaiters;
             statusWaiters = null;
@@ -1001,6 +1115,7 @@ function inmemOverlay(t, st, low, cb) {
     if (rec.needsPlan) {
         st.state = 'error'; st[t.svc] = null; st.pending = null;
         st.reason = 'the patch in memory could not be planned (' + (rec.error || 'no reason given') + '); it is tried again at the next head-unit start';
+        st.fault = planProblem(rec);
         cb();
         return;
     }
@@ -1018,9 +1133,12 @@ function inmemOverlay(t, st, low, cb) {
         }
         var args = t === AA ? ['overlay'].concat(AA_FILES, ['--plan', inmem.paths('aapd').plan, '--conf-copy', inmem.paths('aapd').copies[0].state])
             : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan];
-        patcherRead([t.patcher].concat(args), low, 15000, function (err, out) {
+        patcherRead([t.patcher].concat(args), low, 15000, function (err, out, errOut) {
             var text = (out || '') + '';
             if (err || !/^overlay:\s+ok$/m.test(text)) {
+                var oFail = patcherFailed(err, text, errOut);
+                if (oFail) st.failed = st.failed || oFail;
+                else if (err && (err.killed || err.signal || !text)) st.inconclusive = true;
                 st.state = 'unknown';
                 st.conflict = 'in-memory plan unusable: ' + ((/^overlay:\s+NO — (.*)$/m.exec(text) || [])[1] || (err ? err.message : 'no answer'));
                 if (unusable[t.name] !== st.conflict) { unusable[t.name] = st.conflict; log(t.name + ': ' + st.conflict); }
@@ -1038,7 +1156,12 @@ function inmemOverlay(t, st, low, cb) {
                  * missing, /run not writable): the next start runs stock,
                  * and the next head-unit start tries again. */
                 st.state = 'error'; st.mode = null; st[t.svc] = null; st.pending = null;
-                st.reason = 'the patch in memory is not armed for ' + t.name + '\'s next start (' + (((inmem.armError(t.name) || '') + '').trim() || 'see the journal') + ')';
+                var armErr = ((inmem.armError(t.name) || '') + '').trim();
+                st.reason = 'the patch in memory is not armed for ' + t.name + '\'s next start (' + (armErr || 'see the journal') + ')';
+                /* Only an arm that failed: the error stays until an arm
+                 * succeeds, so before this boot's boot step armed, the
+                 * last boot's shows, and goes once it armed. */
+                if (armErr) st.fault = 'could not be armed (' + armErr.split('\n')[0] + ')';
             } else if (running) {
                 st.state = es.state; st.mode = es.mode; st.reason = es.reason; st[t.svc] = null;
                 /* aapd runs the plan; a crop override the render reads at
@@ -1126,6 +1249,7 @@ function readAaState(cb, fresh, low) {
     aaInFlight = true;
     var keyBefore = statusStatKey(AA);
     function done(st) {
+        noteProblem(AA, st);
         aaInFlight = false;
         aaState = st;
         if (!st.unreadable && statusStatKey(AA) === keyBefore) aaCache = { st: st, key: keyBefore, pid: st._pid || 0 };
@@ -1145,6 +1269,8 @@ function readAaState(cb, fresh, low) {
             st.state = gone ? 'absent' : 'unknown';
             st.conflict = gone ? 'no Android Auto on this head unit' : 'aapd status unreadable: ' + (((errOut || '') + '').trim() || (err && err.message));
             st.unreadable = !gone;
+            if (!gone) st.failed = patcherFailed(err, text, errOut);
+            if (!gone && !st.failed) st.inconclusive = true;
             done(st);
             return;
         }
@@ -1177,6 +1303,9 @@ function readAaState(cb, fresh, low) {
             : !backup && !pristine ? AA.modified
             : confWhy && !backup ? 'aapd.conf not usable: ' + confWhy[1]
             : foreignStart(AA));
+        st.diskConflict = st.conflict;
+        st.failed = patcherFailed(err, text, errOut);
+        if (err && (err.killed || err.signal)) st.inconclusive = true;
         st.recovered = recovered(AAPD);
         var ra = recoveredAa();
         if (ra) { st.recoveredWhy = ra.why; st.recoveredRev = ra.rev; }
@@ -1264,7 +1393,10 @@ function status(extra, aaExtra, opts) {
         if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
         msg.wifi = wifi ? wifi.current() : null;
         msg.own_settings = ownSettings();
-        if (sock) reply(sock, msg); else send(msg);
+        ensureViewFiles();
+        var vs = readViewState(), dropped = viewDrop(vs);
+        msg.carplay_view = viewMsg(vs);
+        if (sock && !dropped) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);
     readAaState(function (a) { aa = a; done(); }, fresh);
@@ -2131,7 +2263,7 @@ function armNow(t, fresh, cb) {
 function planFailed(t, args, why) {
     log(t.name + ': the patch in memory could not be planned (' + why + '); ' + t.name + ' runs as it ships until it is');
     inmem.disarm(t.name);
-    try { inmem.planFailed(t.name, args, why); } catch (e) { log(t.name + ': recording that failed too: ' + e.message); }
+    try { inmem.planFailed(t.name, args, why, true); } catch (e) { log(t.name + ': recording that failed too: ' + e.message); }
 }
 
 /* The state read of t, fresh: one that starts after this call. */
@@ -2584,6 +2716,211 @@ function recordReboots(times) {
     fsyncDir(STATE_DIR);
 }
 
+/* CarPlay's cluster map view, which the preload's hooks in carplay apply
+ * (wocpatch.c): the colours of the map (auto: the car's own day and night)
+ * and whether the cluster shows the same map view as the head unit's screen
+ * (same_view; "panels" to the preload), which the phone takes at its next
+ * connection. The owner's choice is kept in CARPLAY_VIEW_FILE, written
+ * whole only when the owner changes it or the preload drops same_view;
+ * global, not per driver profile. The preload reads VIEW_SETTINGS (RAM,
+ * root's, 0644):
+ *
+ *   wocview 1
+ *   colours auto|day|night
+ *   panels 0|1
+ *   end
+ *
+ * written by rename at patchd's start, on each change, and again at a
+ * status or command when it is gone (a removal may empty RUN_DIR). The
+ * preload reports in VIEW_STATE, which patchd creates empty, owned by
+ * carplay.service's user, and the preload rewrites whole in one write:
+ *
+ *   wocviewstate 1
+ *   pid <carplay's>
+ *   hooks on | hooks off <reason words...>
+ *   panels-info 0|1|-
+ *   panels-dropped 0|1
+ *   end
+ *
+ * panels-info: whether the running or last connection got the same view (-:
+ * none yet); panels-dropped 1: the preload gave it up because CarPlay kept
+ * disconnecting. patchd then turns same_view off and keeps dropped (shown
+ * until the owner ticks it again). A report of a carplay no longer
+ * running (one started without the preload since), anything else, an
+ * empty file or none is unknown. */
+var CARPLAY_VIEW_FILE = path.join(STATE_DIR, 'carplay-view.json');
+var VIEW_SETTINGS = path.join(inmem.RUN_DIR, 'carplay-view');
+var VIEW_STATE = path.join(inmem.RUN_DIR, 'carplay-view.state');
+var VIEW_COLOURS = ['auto', 'day', 'night'];
+var carplayView = { colours: 'night', same_view: 0, dropped: false };
+var viewWatch = null;      /* fs.watch of RUN_DIR while VIEW_STATE is there */
+var viewWriteError = null; /* the last failure to write the files in RUN_DIR, logged once */
+/* VIEW_STATE as it was when the owner last ticked same_view: a drop it
+ * reports is from before, and does not count. */
+var viewTickedOver = null;
+
+function readCarplayView() {
+    var v = { colours: 'night', same_view: 0, dropped: false }, j;
+    try { j = JSON.parse(fs.readFileSync(CARPLAY_VIEW_FILE, 'utf8')); } catch (e) {
+        if (e.code !== 'ENOENT') log('WARNING: CarPlay map view: ' + CARPLAY_VIEW_FILE + ' unreadable (' + e.message + '); the defaults are in effect');
+        return v;
+    }
+    if (j && VIEW_COLOURS.indexOf(j.colours) >= 0) v.colours = j.colours;
+    if (j && (j.same_view === 0 || j.same_view === 1)) v.same_view = j.same_view;
+    if (j && j.dropped === true) v.dropped = true;
+    return v;
+}
+function carplayViewText(v) { return JSON.stringify({ colours: v.colours, same_view: v.same_view, dropped: v.dropped }) + '\n'; }
+function viewSettingsText(v) { return 'wocview 1\ncolours ' + v.colours + '\npanels ' + v.same_view + '\nend\n'; }
+
+/* VIEW_STATE's report: {pid, hooks: true|false, why, panelsInfo: 0|1|null,
+ * dropped: 0|1}, or null when it is not one. */
+function parseViewState(text) {
+    if (typeof text !== 'string') return null;
+    var lines = text.split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    if (lines.length < 2 || lines[0] !== 'wocviewstate 1' || lines[lines.length - 1] !== 'end') return null;
+    var s = {}, m;
+    for (var i = 1; i < lines.length - 1; i++) {
+        var l = lines[i];
+        if ((m = /^pid ([1-9]\d{0,9})$/.exec(l))) {
+            if ('pid' in s) return null;
+            s.pid = Number(m[1]);
+        } else if ((m = /^hooks (on|off)(?: (\S.*))?$/.exec(l)) && (m[1] === 'on') === (m[2] === undefined)) {
+            if ('hooks' in s) return null;
+            s.hooks = m[1] === 'on';
+            s.why = m[2] === undefined ? null : m[2];
+        } else if ((m = /^panels-info ([01-])$/.exec(l))) {
+            if ('panelsInfo' in s) return null;
+            s.panelsInfo = m[1] === '-' ? null : Number(m[1]);
+        } else if ((m = /^panels-dropped ([01])$/.exec(l))) {
+            if ('dropped' in s) return null;
+            s.dropped = Number(m[1]);
+        } else return null;
+    }
+    return 'pid' in s && 'hooks' in s && 'panelsInfo' in s && 'dropped' in s ? s : null;
+}
+/* The report, while the carplay that wrote it runs. */
+function readViewState() {
+    var s = parseViewState(readText(VIEW_STATE));
+    return s && fs.existsSync(path.join(PROC_DIR, String(s.pid))) ? s : null;
+}
+/* VIEW_STATE's text and when it was written. */
+function viewStateKey() {
+    try { return fs.statSync(VIEW_STATE).mtime.getTime() + ':' + fs.readFileSync(VIEW_STATE, 'utf8'); } catch (e) { return null; }
+}
+
+/* RUN_DIR, made 0755 if missing, as inmem.js does; throws when it is not
+ * root's folder. */
+function viewDir() {
+    var d = inmem.RUN_DIR;
+    try { fs.mkdirSync(d, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    var st = fs.lstatSync(d);
+    if (!st.isDirectory() || st.uid !== (process.getuid ? process.getuid() : st.uid)) throw new Error(d + ' is not our folder');
+    fs.chmodSync(d, 0o755);
+    return d;
+}
+
+/* VIEW_SETTINGS written whole; VIEW_STATE created empty for the preload
+ * when it is missing. Never throws: a failure is logged once and tried
+ * again at the next status or command. */
+function writeViewFiles() {
+    try {
+        viewDir();
+        var tmp = VIEW_SETTINGS + '.tmp';
+        var fd = fs.openSync(tmp, 'w', 0o644);
+        try { fs.fchmodSync(fd, 0o644); fs.writeSync(fd, viewSettingsText(carplayView)); } finally { fs.closeSync(fd); }
+        fs.renameSync(tmp, VIEW_SETTINGS);
+        if (!fs.existsSync(VIEW_STATE)) createViewState();
+        viewWriteError = null;
+    } catch (e) {
+        if (viewWriteError !== e.message) log('CarPlay map view: writing ' + VIEW_SETTINGS + ' failed: ' + e.message);
+        viewWriteError = e.message;
+    }
+    /* RUN_DIR may be a new folder: the watch starts again */
+    if (viewWatch) { try { viewWatch.close(); } catch (e) {} viewWatch = null; }
+    watchViewState();
+}
+function createViewState() {
+    var props = inmem.unitProps('carplay.service'), ids = props && props.user ? inmem.uidOf(props.user) : null;
+    var fd = fs.openSync(VIEW_STATE, 'wx', 0o644);
+    try {
+        fs.fchmodSync(fd, 0o644);
+        if (ids) fs.fchownSync(fd, ids.uid, ids.gid);
+        else log('CarPlay map view: no user for carplay.service; ' + VIEW_STATE + ' stays root\'s');
+    } finally { fs.closeSync(fd); }
+}
+/* Both files there; written again when either is gone. */
+function ensureViewFiles() {
+    if (!fs.existsSync(VIEW_SETTINGS) || !fs.existsSync(VIEW_STATE)) writeViewFiles();
+    else watchViewState();
+}
+
+/* A change of VIEW_STATE, as the preload writes it: a status to every
+ * client. The watch ends with RUN_DIR and starts again with the files. */
+function watchViewState() {
+    if (viewWatch || quitting) return;
+    try {
+        viewWatch = fs.watch(inmem.RUN_DIR, { persistent: false }, function (ev, name) {
+            if (name && name !== path.basename(VIEW_STATE)) return;
+            viewStateChanged();
+        });
+    } catch (e) { viewWatch = null; return; }
+    viewWatch.on('error', function () { try { viewWatch.close(); } catch (e) {} viewWatch = null; });
+}
+var lastViewState;
+function viewStateChanged() {
+    var key = viewStateKey();
+    if (key === lastViewState) return;
+    lastViewState = key;
+    viewDrop(readViewState());
+    if (clients.length) status();
+}
+
+/* The preload gave up same_view (report s) while it is on: off, and
+ * dropped, saved. True when it changed. */
+function viewDrop(s) {
+    if (!s || s.dropped !== 1 || carplayView.same_view !== 1 || viewStateKey() === viewTickedOver) return false;
+    var next = { colours: carplayView.colours, same_view: 0, dropped: true };
+    try { saveFile(CARPLAY_VIEW_FILE, carplayViewText(next)); } catch (e) { log('saving the CarPlay map view failed: ' + e.message); }
+    carplayView = next;
+    log('CarPlay map view: same view on both screens turned off: CarPlay kept disconnecting');
+    writeViewFiles();
+    return true;
+}
+
+/* carplay_view in a status or reply, from report s. */
+function viewMsg(s) {
+    return { colours: carplayView.colours, same_view: carplayView.same_view, dropped: carplayView.dropped,
+             supported: s ? s.hooks : null, hooks_why: s && !s.hooks ? s.why : null, panels_info: s ? s.panelsInfo : null };
+}
+
+/* {"cmd":"carplay-view","colours":...,"same_view":...}: saved, handed to
+ * the preload, answered with the settings, and a status to every client.
+ * Ticking same_view clears dropped. */
+function carplayViewCmd(msg, sock) {
+    function no(why) { reply(sock, { ev: 'carplay-view-reply', ok: false, reason: why }); }
+    if (!('colours' in msg) && !('same_view' in msg)) { no('nothing to change'); return; }
+    if ('colours' in msg && VIEW_COLOURS.indexOf(msg.colours) < 0) { no('colours must be auto, day or night'); return; }
+    if ('same_view' in msg && msg.same_view !== 0 && msg.same_view !== 1) { no('same_view must be 0 or 1'); return; }
+    var next = { colours: 'colours' in msg ? msg.colours : carplayView.colours,
+                 same_view: 'same_view' in msg ? msg.same_view : carplayView.same_view,
+                 dropped: msg.same_view === 1 ? false : carplayView.dropped };
+    if (msg.same_view === 1 && carplayView.same_view !== 1) viewTickedOver = viewStateKey();
+    if (next.colours !== carplayView.colours || next.same_view !== carplayView.same_view || next.dropped !== carplayView.dropped) {
+        try { saveFile(CARPLAY_VIEW_FILE, carplayViewText(next)); } catch (e) {
+            log('saving the CarPlay map view failed: ' + e.message);
+            no('saving failed: ' + e.message);
+            return;
+        }
+        carplayView = next;
+        log('CarPlay map view: colours ' + next.colours + ', same view on both screens ' + (next.same_view ? 'on' : 'off'));
+        writeViewFiles();
+    } else ensureViewFiles();
+    reply(sock, { ev: 'carplay-view-reply', ok: true, carplay_view: viewMsg(readViewState()) });
+    status();
+}
+
 function reply(sock, obj) { try { sock.write(JSON.stringify(obj) + '\n'); } catch (e) {} }
 
 /* Activate a deferred change with a normal head-unit restart. Guarded so a stray or
@@ -2799,6 +3136,8 @@ function handle(line, sock) {
         saveMapSettings(sock, 'hud-keep-shown-reply', { hud_keep_shown: msg.on }, 'the HUD map over pop-ups');
         return;
     }
+    /* CarPlay's cluster map view: not an operation on carplay either. */
+    if (msg.cmd === 'carplay-view') { carplayViewCmd(msg, sock); return; }
     /* The driver profile and its own settings: not operations on carplay either. */
     if (msg.cmd === 'profile' || msg.cmd === 'profile-own') { profileCmd(msg, sock); return; }
     if (msg.cmd === 'reboot') { rebootCmd(sock); return; }
@@ -3016,6 +3355,9 @@ function oneShot(which) {
                  * install before the next start patches again. */
                 if (which === 'deactivate' && p && p.action === 'revert' && p.by !== 'removal') writePending(t, 'revert', p.run, p.extra);
             });
+            /* The version that follows a deactivate (a rollback, a
+             * downgrade) may keep no line of its own on the Store's row. */
+            if (which === 'deactivate' && !code) writeProblem(null);
             process.stdout.write(JSON.stringify(result) + '\n');
             process.exit(code);
         });
@@ -3078,12 +3420,15 @@ function listenLogs() {
 }
 
 function main() {
+    problems = {};
     if (HOSTS_CAPTURE) captureCheck();
     var dir = path.dirname(SOCK);
     ensureDir(dir);
     moveFeatures();
     moveMapSettings();
     loadProfiles();
+    carplayView = readCarplayView();
+    writeViewFiles();
     try { if (fs.lstatSync(SOCK)) fs.unlinkSync(SOCK); } catch (e) {}
 
     var server = net.createServer(accept);
@@ -3104,6 +3449,14 @@ function main() {
         setInterval(followSync, FOLLOW_MS);
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
         setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);
+        var problemSeen = problemFiles();
+        setInterval(function () {
+            var k = problemFiles();
+            /* a read in flight may have started before the change: the next check */
+            if (k === problemSeen || statusWaiters || aaInFlight) return;
+            problemSeen = k;
+            readState(function () { readAaState(function () {}, true, true); }, true, true);
+        }, PROBLEM_POLL_MS);
         /* The capture's state each second while a client is connected or a
          * capture may be open (for dltRetryNow); broadcast only when the state
          * changes or to a newly connected client. */

@@ -1714,7 +1714,7 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
             if (err) {
                 log(name + ': planning failed again: ' + err.message + '; ' + name + ' runs as it ships');
                 if (err.refused) { try { inmem.remove(name); } catch (e) {} }
-                else { try { inmem.planFailed(name, cur.args || [], err.message); } catch (e) {} }
+                else { try { inmem.planFailed(name, cur.args || [], err.message, true); } catch (e) {} }
             } else {
                 log(name + ': in-memory patch planned (' + r.edits.join(', ') + ')');
                 (counter || new Recovery({ target: TARGETS[name] })).resetCount();

@@ -119,6 +119,14 @@ var headUnit = require('./head_unit.js');
 var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
 var report = require('./patch_report.js');
+var viewLocate = require('./cinemo_view_locate.js');
+
+/* Cinemo's CarPlay library, which the plan's cp-view line is located in
+ * (PATCH.md "The cluster's map colours and view"), and the files that line
+ * names: the settings patchd writes and the state the library writes. */
+var CINEMO_CP = process.env.WOC_CINEMO_CP || '/usr/lib/cinemo/libNmeCarPlay.so';
+var VIEW_CONF = '/run/woc-preload/carplay-view';
+var VIEW_STATE = '/run/woc-preload/carplay-view.state';
 
 function latin1(s) { return Buffer.from(s, 'latin1').toString('hex'); }
 
@@ -908,6 +916,8 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (e.wrong) die('refusing: the edited image does not verify (' + e.wrong + ')');
     var p = planText(buf, e.out, c);
     if (p.err) die('refusing: ' + p.err);
+    var view = viewLine();
+    if (view.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + view.line + '\nend $1\n');
     var o = overlay(buf, p.text);
     if (o.err || !o.buf.equals(e.out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
     var tmp = outFile + '.tmp';
@@ -916,7 +926,23 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     fs.renameSync(tmp, outFile);
     process.stdout.write(JSON.stringify({ build: c.loc.buildId, version: c.loc.version ? 'carplay ' + c.loc.version : label(c), sha256: sha256(buf), size: buf.length, edits: p.edits,
         coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : coding.NUMBER[cd.kombi], writes: { mapurl: e.writes.mapurl, showui: e.writes.showui, fps: e.writes.fps, res: e.writes.res ? resKey(e.writes.res) : null },
-        planSha256: sha256(Buffer.from(p.text)) }) + '\n');
+        planSha256: sha256(Buffer.from(p.text)), view: view.line ? 'located' : view.why, record: view.line ? 4 : undefined }) + '\n');
+}
+
+/* The plan's cp-view line: what the cluster view hooks rely on in Cinemo's
+ * CarPlay library, located in the library on disk (cinemo_view_locate.js):
+ *   cp-view <settings> <state> <build-id> <fact hex>...   (FACTS' order)
+ * { line } or { why } when the library is missing or not located: the plan
+ * is then made without it, and the map runs as it does without the view
+ * settings. */
+function viewLine() {
+    var lib;
+    try { lib = fs.readFileSync(CINEMO_CP); } catch (e) { return { why: CINEMO_CP + ': ' + e.code }; }
+    var r;
+    try { r = viewLocate.lib(lib); } catch (e) { return { why: 'locating ' + CINEMO_CP + ': ' + e.message }; }
+    if (!r.ok) return { why: r.reason };
+    if (!/^[0-9a-f]{2,128}$/.test(r.buildId || '')) return { why: CINEMO_CP + ': no build-id' };
+    return { line: ['cp-view', VIEW_CONF, VIEW_STATE, r.buildId].concat(viewLocate.FACTS.map(function (k) { return r.facts[k].toString(16); })).join(' ') };
 }
 
 /* `overlay`: the edit lines of `status` for the file with the plan laid
