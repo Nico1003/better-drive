@@ -56,6 +56,10 @@
  * (_feedTick, map.pic: true / false / null = Datei fehlt, dann wie bisher). Ohne Bild (erst nach PIC_LOSS_MS, gegen
  * Flackern) gilt die Karte als nicht live (_live): keine Zusatzanzeigen "mit Karte", Seitenfläche grau, und Unterlage
  * und Kartenplatz kommen erst mit dem ersten Bild (vorher nach MAP_STALE_MS wieder frei).
+ * BMWs Zielführung (seit 1.9.10): Maps on cluster (ab 0.17) schaltet die Karte ab, solange BMWs eigene Navigation eine
+ * Route führt, und schreibt dann "bmw_route": 1 in die Statusdatei (map.bmw). Die App gibt dann gleich Unterlage und
+ * Kartenplatz frei (map.seen falsch), ohne PIC_LOSS_MS und MAP_STALE_MS abzuwarten: BMWs Route ist sofort zu sehen,
+ * statt 20 s eines schwarzen Fensters. Ist die Route vorbei, kommt die Karte mit ihrem ersten Bild zurück.
  * Zusatzanzeigen (seit 1.7.0, widgets.js, Einstellung widgets): Digitaltempo und Infokarte als Textebenen, nur
  * mit der Karte (Standard) oder immer in der M-Anzeige; außerhalb der freien Zonen und der Streifen, in die Waze
  * seine Hinweise legt. Tempo, Temperaturen und Infowerte holt _extra() aus main.js (dazu mapLive: das Digitaltempo nur über der
@@ -129,6 +133,13 @@ const VEIL_MS = 600;       // so weich wird die Seitenfläche durchsichtig, wenn
 const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
 // Statusdatei von Maps on cluster (waze-on-cluster, jede Sekunde neu, für alle lesbar); Für Tests: MK_WOC_STATUS
 const WOC_STATUS = process.env.MK_WOC_STATUS || '/run/waze-on-cluster/status.json';
+/** Inhalt der Statusdatei von Maps on cluster gedeutet: { state: "showing" ... oder null, bmwRoute } (null: keine Datei) */
+function feedOf(text) {
+    let j = null;
+    if (typeof text === 'string') { try { j = JSON.parse(text); } catch (x) { j = null; } }
+    if (!j || typeof j !== 'object') return { state: null, bmwRoute: false };
+    return { state: typeof j.state === 'string' ? j.state : null, bmwRoute: j.bmw_route === 1 };
+}
 const PIC_POLL_MS = 1000, PIC_LOSS_MS = 3000;   // so oft gelesen; so lange ohne Bild, bis es als weg gilt
 const MAP_STALE_MS = 20000; // wartet die Karte nach einem Bild so lange, sind Unterlage und BMWs Kartenplatz wieder frei
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
@@ -258,13 +269,10 @@ class Kombi {
         // Bilder nebenbei rechnen (seit 1.9.6): sliceMs je Scheibe (0: am Stück, wie bis 1.9.5); pre: schon gerechnete
         // Bilder (Schlüssel fieldKey), job: die laufende Rechnung
         this.sliceMs = o.sliceMs > 0 ? o.sliceMs : 0; this.pre = {}; this.job = null; this.logoJob = null;
-        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null, pic: null, picOff: 0, feed: '', feedT: null };
-        // Statusdatei von Maps on cluster lesen: cb(state) mit "showing", "idle" ...; null, wenn sie fehlt oder unlesbar ist
-        this.readFeed = o.readFeed || ((cb) => fs.readFile(WOC_STATUS, 'utf8', (e, s) => {
-            let st = null;
-            if (!e) { try { const j = JSON.parse(s); st = typeof j.state === 'string' ? j.state : null; } catch (x) { st = null; } }
-            cb(st);
-        }));
+        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null, pic: null, picOff: 0, feed: '', feedT: null, bmw: false };
+        // Statusdatei von Maps on cluster lesen: cb(state, bmwRoute) mit "showing", "idle" ...; null, wenn sie fehlt oder
+        // unlesbar ist; bmwRoute true, solange BMWs eigene Navigation eine Route führt (seit 1.9.10)
+        this.readFeed = o.readFeed || ((cb) => fs.readFile(WOC_STATUS, 'utf8', (e, s) => { const f = feedOf(e ? null : s); cb(f.state, f.bmwRoute); }));
         this.slotLog = ''; this.slotLines = 0;
         // Karte auch in BMWs Anzeige (Einstellung map "always", main.js: nur bei weichem Grund, nie bei Check-Control,
         // Auto aus oder ohne Daten); Zusatzanzeigen (widgets.js) mit ihrem Takt
@@ -656,23 +664,35 @@ class Kombi {
     _feedTimer(on) {
         const m = this.map;
         if (on && !m.feedT) { m.feedT = this.timer.every(() => this._feedTick(), PIC_POLL_MS); this._feedTick(); }
-        else if (!on && m.feedT) { this.timer.stop(m.feedT); m.feedT = null; m.pic = null; m.picOff = 0; m.feed = ''; }
+        else if (!on && m.feedT) { this.timer.stop(m.feedT); m.feedT = null; m.pic = null; m.picOff = 0; m.feed = ''; m.bmw = false; }
     }
     _feedTick() {
         const refs = this.refs;
-        this.readFeed((st) => this._safe('kartenbild', () => {
+        this.readFeed((st, route) => this._safe('kartenbild', () => {
             const m = this.map;
             if (!m.hosted || !m.feedT || this.refs !== refs) return;
             if (st !== m.feed) { this.log.info('kombi: Maps on cluster: ' + (st === null ? 'keine Statusdatei (wie bisher: Karte gilt mit dem Renderer als da)' : st)); m.feed = st; }
+            const bmw = route === true;
+            if (bmw !== m.bmw) {
+                m.bmw = bmw;
+                this.log.info(bmw ? 'kombi: BMWs Zielführung führt: Kartenfenster und Kartenplatz gleich frei für BMWs Navigation'
+                    : 'kombi: BMWs Zielführung vorbei: die Waze-Karte kommt mit ihrem nächsten Bild zurück');
+            }
             let pic = st === null ? null : st === 'showing';
-            // weg erst nach PIC_LOSS_MS ohne Bild (kurze Wechsel, etwa beim Umschalten in Waze, ändern nichts); da sofort
-            if (pic === false && m.pic !== false) {
+            // weg erst nach PIC_LOSS_MS ohne Bild (kurze Wechsel, etwa beim Umschalten in Waze, ändern nichts); da sofort.
+            // Führt BMWs Navigation, ist die Karte gleich weg und nicht mehr gesehen (Unterlage und Kartenplatz frei)
+            if (bmw) { pic = false; m.picOff = 0; }
+            else if (pic === false && m.pic !== false) {
                 if (!m.picOff) m.picOff = this.clock();
                 if (m.pic === true && this.clock() - m.picOff < PIC_LOSS_MS) pic = true;
             } else m.picOff = 0;
-            if (pic === m.pic) return;
-            m.pic = pic;
-            this.log.info('kombi: Kartenbild ' + (pic === true ? 'da' : pic === false ? 'weg (kein Bild vom Handy)' : 'unbekannt'));
+            const unseen = bmw && m.seen;
+            if (unseen) m.seen = false;
+            if (pic === m.pic && !unseen) return;
+            if (pic !== m.pic) {
+                m.pic = pic;
+                this.log.info('kombi: Kartenbild ' + (pic === true ? 'da' : pic === false ? (bmw ? 'weg (BMWs Zielführung)' : 'weg (kein Bild vom Handy)') : 'unbekannt'));
+            }
             this._mapState();
         }));
     }
@@ -756,6 +776,7 @@ class Kombi {
         if (this.clock() < this.map.pausedUntil) return 'Waze-Karte: Pause (Check-Control)';
         if (!this.map.hosted) return '';
         const ms = this._mapSource();
+        if (this.map.bmw) return 'Waze-Karte aus, solange BMWs Zielführung führt';
         if (this.map.state === 'live' && this.map.pic === false) return 'Waze-Karte wartet (kein Bild vom Handy)';
         return this.map.state === 'live' ? 'Waze-Karte im Kombi (' + ms.w + 'x' + ms.h + (this._masked() ? '' : ', ohne Zuschnitt: Werkzeuge der M Kombi fehlen') + ')' : 'Waze-Karte wartet' + (this.map.reason ? ' (' + this.map.reason + ')' : '');
     }
@@ -1310,4 +1331,4 @@ class Kombi {
     }
 }
 
-module.exports = { SLICE_MS, fieldKey, Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS, ACC_GLIDE_MS, ACC_STEP_MS };
+module.exports = { SLICE_MS, feedOf, fieldKey, Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS, ACC_GLIDE_MS, ACC_STEP_MS };

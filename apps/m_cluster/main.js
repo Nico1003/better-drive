@@ -56,7 +56,7 @@ const { Acc } = require('./acc');
 const { Ahead } = require('./ahead');
 const Warm = require('./warm');
 
-const VERSION = '1.9.9';
+const VERSION = '1.9.10';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;

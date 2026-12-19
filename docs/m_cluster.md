@@ -517,6 +517,16 @@ eines schwarzen Fensters (so blieb es bis 1.7.6). Mit dem nächsten Bild ist bei
 „kombi: Waze-Karte seit 20 s ohne Bild: BMWs Mitte und Kartenplatz frei bis zum nächsten Bild“. Kurze Lücken
 (etwa beim Umschalten in Waze) ändern nichts.
 
+**BMWs Zielführung (seit 1.9.10):** Maps on cluster schaltet die Karte seit 0.17 (bei uns 0.17.1002) im Kombi und im HUD
+ab, solange BMWs eigene Navigation eine Route führt (CarPlay- und Android-Auto-Routen nie), und schreibt dann
+`"bmw_route": 1` in seine Statusdatei (`/run/waze-on-cluster/status.json`, `"state": "off"`). Die App liest die Datei
+ohnehin jede Sekunde, solange die Karte bei ihr liegt (`cluster.feedOf`), und gibt dann gleich Unterlage und
+Kartenplatz frei, ohne die 3 s für ein fehlendes Bild und die 20 s oben abzuwarten: BMWs Karte mit der Route ist im
+Fenster zu sehen, die Seitenfläche wird grau, die Zusatzanzeigen „mit Karte“ gehen. Bis 1.9.9 blieb das Fenster so
+lange schwarz und BMWs Route verdeckt. Ist die Route vorbei, kommt die Waze-Karte mit ihrem ersten Bild zurück. Im
+QR-Log: „kombi: BMWs Zielführung führt: …“ und „… vorbei: …“, die Statuszeile im Head Unit sagt „Waze-Karte aus,
+solange BMWs Zielführung führt“. Mit einem älteren Maps on cluster fehlt das Feld, dann gilt die Wartezeit wie bisher.
+
 **Kartenbild (seit 1.8.2):** Der Cluster-Renderer meldet „live“, sobald unsere Einbindung steht, auch ganz ohne Handy.
 Bis 1.8.1 galt die Karte damit als da: Tempo, Infokarte und das Kartenfenster kamen, obwohl kein Bild vom Handy
 kam. Jetzt liest die App jede Sekunde die Statusdatei von Maps on cluster (`/run/waze-on-cluster/status.json`, für
@@ -1112,6 +1122,10 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
   Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
   Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
   in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.10, BMWs Zielführung:** eine Route in BMWs eigener Navigation starten, während die Waze-Karte in der
+  M-Anzeige liegt: ob BMWs Karte mit der Route nach höchstens etwa einer Sekunde im Fenster steht und nach dem Ende
+  der Route die Waze-Karte zurückkommt (QR-Log „kombi: BMWs Zielführung …“). Ob Maps on cluster das im Auto so meldet,
+  ist nur aus seinem Quelltext bekannt.
 - **1.9.9, Abstand der Stufen und Anrufer:** ob das Auto beim Folgen auf Stufe 3 jetzt genau am Ende der Streifen steht,
   und auf den Stufen 1, 2 und 4 (geschätzt) auch: am besten jede Stufe eine Weile gleichmäßig hinter einem Auto fahren,
   dann das QR-Log. Bei einem Anruf, am besten einem eingehenden: was „telefon: … VoiceCall …“ nach dem Auflegen sagt.

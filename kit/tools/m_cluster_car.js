@@ -39,6 +39,7 @@ const sim = {
     client: null,
     tools: 'mk',          // 'mk' (unsere Werkzeuge: 1632x720, Maske), 'store' (1088x480, ohne Maske), 'none' (kein Waze on Cluster)
     phone: true,          // Handy verbunden (CarPlay / Android Auto liefert ein Bild)
+    bmwRoute: false,      // BMWs eigene Navigation führt eine Route: Maps on cluster (ab 0.17) schaltet die Karte ab
     blocked: false,       // Warnung: das Kombi sperrt die Fläche
     scene: { layers: new Map(), cutouts: {}, host: null, hosting: { state: '', reason: '' } },
     out: [],              // Befehle seit dem letzten Senden
@@ -146,11 +147,13 @@ function targetState() {
 }
 /** Waze on Cluster: wie im Auto meldet der Renderer "live", sobald unsere Einbindung steht, auch ohne Handy; ob ein Bild
  * kommt, steht in der Statusdatei von Maps on cluster (MK_WOC_STATUS: "showing" mit Handy, sonst "idle"; ohne Waze on
- * Cluster keine Datei) */
+ * Cluster keine Datei; führt BMWs Navigation, wie Maps on cluster 0.17 "off" mit "bmw_route": 1) */
 function feedFile() {
     try {
         if (sim.tools === 'none') { if (fs.existsSync(process.env.MK_WOC_STATUS)) fs.unlinkSync(process.env.MK_WOC_STATUS); return; }
-        fs.writeFileSync(process.env.MK_WOC_STATUS, JSON.stringify({ ev: 'status', state: sim.phone ? 'showing' : 'idle', reason: sim.phone ? '' : 'waiting for the phone' }) + '\n');
+        const st = sim.bmwRoute ? { ev: 'status', state: 'off', reason: '', bmw_route: 1 }
+            : { ev: 'status', state: sim.phone ? 'showing' : 'idle', reason: sim.phone ? '' : 'waiting for the phone' };
+        fs.writeFileSync(process.env.MK_WOC_STATUS, JSON.stringify(st) + '\n');
     } catch (e) { /* egal */ }
 }
 function hostingState() {
@@ -478,7 +481,7 @@ function status() {
             cc: car.cc.map((c) => c.text), blinker: car.blinker, lowBeam: car.lowBeam, highBeam: car.highBeam, belt: car.belt,
             fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption,
             acc: car.acc, accDist: car.accDist, call: car.call },
-        sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
+        sim: { tools: sim.tools, phone: sim.phone, bmwRoute: sim.bmwRoute, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
         media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, src: car.media.src, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
         settings: vals,
@@ -512,6 +515,7 @@ function action(a) {
         case 'ccClear': car.cc = []; sendCc(); break;
         case 'blocked': sim.blocked = !!v; lastTarget = ''; targetState(); break;
         case 'phone': sim.phone = !!v; hostingState(); break;
+        case 'bmwRoute': sim.bmwRoute = !!v; hostingState(); break;
         case 'tools': {
             sim.tools = v;
             feedFile();

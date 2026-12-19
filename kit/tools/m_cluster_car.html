@@ -67,6 +67,7 @@
    </div>
    <div class="card"><h2>Waze-Karte</h2>
     <div class="row"><label><input type="checkbox" data-c="phone"> Handy verbunden (CarPlay / Android Auto)</label></div>
+    <div class="row"><label><input type="checkbox" data-c="bmwRoute"> BMWs Navigation führt eine Route (Waze-Karte aus)</label></div>
     <div class="row"><label class="t">Werkzeuge</label><select id="tools"><option value="mk">M Kombi (1632×720, zugeschnitten)</option><option value="store">aus dem Store (1088×480, ohne Zuschnitt)</option><option value="none">kein Waze on Cluster</option></select></div>
    </div>
    <div class="card"><h2>Zusatzanzeigen (Musik, Öl, Reifen)</h2>
@@ -306,7 +307,7 @@ const STREETS = ['Lindenallee', 'Hauptstraße', 'Am Stadtpark', 'Bahnhofstraße'
 function drawPhone(now) {
   if (!ST) return;
   const tools = ST.sim.tools;
-  phone.ok = ST.sim.phone && tools !== 'none';
+  phone.ok = ST.sim.phone && tools !== 'none' && !ST.sim.bmwRoute;   // führt BMWs Navigation, schickt Maps on cluster kein Bild
   if (!phone.ok) return;
   const W = tools === 'mk' ? 1632 : 1088, H = tools === 'mk' ? 720 : 480, k = W / 1632;
   if (phone.cv.width !== W) { phone.cv.width = W; phone.cv.height = H; }
@@ -451,6 +452,15 @@ function drawBmw(now) {
     g.fillStyle = '#fff'; g.font = '500 19px system-ui'; wrap(g, c.cc[c.cc.length - 1], 960, 366, 200, 24);
   } else if (slotHeld()) {
     // BMWs Kartenplatz hält die App (schwarze Ebene auf "map"): dort zeigt BMW nichts (auch nicht seine Navigation)
+  } else if (ST.sim.bmwRoute) {
+    // BMWs eigene Navigation mit Route im Kartenbereich (nachgestellt)
+    const x = 760, y = 150, w = 400, h = 400;
+    g.fillStyle = '#16324a'; roundRect(g, x, y, w, h, 18); g.fill();
+    g.strokeStyle = '#2b4f6e'; g.lineWidth = 10;
+    for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(x + i * w / 4, y + 10); g.lineTo(x + i * w / 4, y + h - 10); g.stroke(); g.beginPath(); g.moveTo(x + 10, y + i * h / 4); g.lineTo(x + w - 10, y + i * h / 4); g.stroke(); }
+    g.strokeStyle = '#3aa0ff'; g.lineWidth = 14; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x + w / 2, y + h - 30); g.lineTo(x + w / 2, y + h / 2); g.lineTo(x + w * 3 / 4, y + h / 4); g.lineTo(x + w * 3 / 4, y + 30); g.stroke(); g.lineCap = 'butt';
+    g.fillStyle = '#fff'; g.font = '600 22px system-ui'; g.textAlign = 'center'; g.fillText('BMW-Navigation: in 300 m rechts', x + w / 2, y + 40);
   } else if (phone.ok && !(scene.host && scene.hosting.state === 'live') && $('showMap').checked && phone.cv.width) {
     // ohne M-Anzeige: Waze on Cluster zeigt die Karte in BMWs Kartenbereich (Lage nachgestellt: zwischen BMWs
     // Digitaltempo und Widget rechts, die links und rechts davon frei bleiben)
@@ -560,7 +570,7 @@ function syncControls() {
     if (c.call) $('v_call').textContent = ['kein Anruf', 'klingelt', 'Gespräch', 'wählt', 'gehalten'][c.call.state] + (c.call.name ? ', mit Name' : '');
     $('v_acc').textContent = c.acc.mode === 'off' ? 'aus' : (c.acc.mode === 'lim' ? 'Begrenzer ' : c.acc.mode === 'pause' ? 'unterbrochen ' : 'regelt ') + c.acc.speed + ' km/h' + (c.acc.mode === 'lim' ? '' : ', ' + c.acc.bars + ' Striche' + (c.acc.target ? ', Fahrzeug davor' : ''));
   }
-  const cb = { on: c.on, dataOk: c.dataOk, blocked: s.blocked, phone: s.phone, lowBeam: c.lowBeam, highBeam: c.highBeam, belt: c.belt };
+  const cb = { on: c.on, dataOk: c.dataOk, blocked: s.blocked, phone: s.phone, bmwRoute: s.bmwRoute, lowBeam: c.lowBeam, highBeam: c.highBeam, belt: c.belt };
   document.querySelectorAll('input[data-c]').forEach((i) => { if (document.activeElement !== i) i.checked = !!cb[i.dataset.c]; });
   const rng = { mspeed: [c.mspeed, Math.round(c.speed) + ' km/h'], mrpm: [c.mrpm, Math.round(c.rpm) + ' U/min'], fuel: [c.fuel, c.fuel + ' %'], outside: [c.outside, c.outside + ' °C'], accDist: [c.accDist, c.accDist + ' m'] };
   Object.keys(rng).forEach((k) => { if (document.activeElement !== $(k)) $(k).value = rng[k][0]; $('v_' + k).textContent = rng[k][1]; });

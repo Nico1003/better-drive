@@ -234,7 +234,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.3 |
 | Sound Drive Audio (Tool) | 1.2.3 |
-| M Kombi (App) | 1.9.9 |
+| M Kombi (App) | 1.9.10 |
 | Cluster-Renderer (M Kombi) | 0.9.1014 |
 | Maps on cluster (M Kombi) | 0.17.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -266,6 +266,11 @@ wirkt nach dem nächsten Start von CarPlay). Seit 0.16.1001: die Karte bleibt na
 über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
 eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
 geprüft.
+
+**M Kombi 1.9.10:** Führt BMWs eigene Navigation eine Route, ist BMWs Karte mit der Route jetzt gleich im Kombi zu
+sehen. Maps on cluster (ab 0.17) schaltet die Waze-Karte dann ab und meldet das; bis 1.9.9 wartete die App 20 s auf ein
+Bild, so lange blieb das Kartenfenster schwarz. Ist die Route vorbei, kommt die Waze-Karte mit ihrem nächsten Bild
+zurück. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.9:** Das Auto über dem Digitaltempo steht beim Folgen jetzt genau am Ende der grünen Streifen. Dein
 QR-Log vom 18.12. zeigte, dass der BMW auf Stufe 3 bei 110 km/h mit rund 60 m folgt; die App hatte etwas mehr

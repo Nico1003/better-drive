@@ -3039,6 +3039,45 @@ check('Emblem auch in BMWs Anzeige (seit 1.8.7, Einstellung emblem "always"): nu
     k.show(false); const r0 = reads; run(5000); assert.strictEqual(reads, r0, 'liest weiter ohne Karte');
     k.close();
 });
+(SHADER_READY ? check : pending)('BMWs Zielführung (seit 1.9.10): bmw_route in der Statusdatei gibt Fenster und Kartenplatz gleich frei, nach der Route kommt die Karte zurück', () => {
+    // Maps on cluster 0.17 schaltet die Karte ab, solange BMWs eigene Navigation führt ("state": "off", "bmw_route": 1).
+    // Bis 1.9.9 wartete die App 20 s (MAP_STALE_MS), so lange war das Fenster schwarz und BMWs Route nicht zu sehen
+    assert.deepStrictEqual(Cl.feedOf('{"ev":"status","state":"off","bmw_route":1,"cluster":1}'), { state: 'off', bmwRoute: true });
+    assert.deepStrictEqual(Cl.feedOf('{"state":"showing"}'), { state: 'showing', bmwRoute: false });
+    assert.deepStrictEqual(Cl.feedOf('{"state":"off","bmw_route":"1"}'), { state: 'off', bmwRoute: false }, 'nur die Zahl 1 gilt');
+    [null, '', 'kaputt', 'null', '[]', '7'].forEach((t) => assert.deepStrictEqual(Cl.feedOf(t), { state: null, bmwRoute: false }, JSON.stringify(t)));
+    let feed = 'showing', route = false;
+    const clk = { t: 2e7 }, x = { speed: 77, info: { media: { title: 'Song', artist: 'Band', playing: true, elapsed: 1000, total: 200000 } } };
+    const { k, run, logs } = kombiWith({ map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media' }, clk, { extra: () => x, readFeed: (cb) => cb(feed, route) });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const back = cr.msgs.filter((m) => m.op === 'effect' && m.o.exclusive)[0], slot = cr.msgs.filter((m) => m.op === 'image' && m.o.target === 'map')[0];
+    const vis = (m) => !!cr.layers.get(m.ref).o.visible, umap = () => { const u = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_map').pop(); return u ? u.o.keys[1][1] : 0; };
+    cr.emit('target', 'panel', 'shown'); cr.emit('hosting', 'map', { state: 'live' }); run(1500);
+    assert.strictEqual(vis(back), true, 'Unterlage mit Bild'); assert.strictEqual(vis(slot), true, 'Kartenplatz mit Bild'); assert.strictEqual(umap(), 1);
+    // BMWs Navigation beginnt eine Route: mit dem nächsten Lesen (höchstens PIC_POLL_MS) alles frei, nicht erst nach 3 + 20 s
+    feed = 'off'; route = true; run(Cl.PIC_POLL_MS + 10);
+    assert.strictEqual(vis(back), false, 'Unterlage bleibt bei BMWs Zielführung'); assert.strictEqual(vis(slot), false, 'Kartenplatz bleibt gehalten');
+    assert.strictEqual(umap(), 0, 'Seitenfläche bleibt durchsichtig'); assert.strictEqual(k.widgetState().on, false, 'Zusatzanzeigen "mit Karte" bleiben');
+    assert(/BMWs Zielführung/.test(k.status().text), k.status().text);
+    assert.strictEqual(logs.filter((l) => /BMWs Zielführung führt/.test(l)).length, 1, 'nicht (einmal) im Log');
+    assert(logs.some((l) => /Kartenbild weg \(BMWs Zielführung\)/.test(l)), 'Kartenbild nicht im Log');
+    // die Route dauert: nichts kommt wieder, keine neuen Zeilen
+    const n = logs.length; run(60000);
+    assert.strictEqual(vis(back), false); assert.strictEqual(vis(slot), false); assert.strictEqual(logs.length, n, 'Log läuft weiter: ' + logs.slice(n).join(' | '));
+    // Route vorbei: erst ohne Bild bleibt alles frei, mit dem ersten Bild ist die Karte zurück
+    route = false; run(Cl.PIC_POLL_MS + 10);
+    assert(logs.some((l) => /BMWs Zielführung vorbei/.test(l)), 'Ende nicht im Log');
+    assert.strictEqual(vis(back), false, 'Unterlage vor dem ersten Bild');
+    assert(!/BMWs Zielführung/.test(k.status().text), k.status().text);
+    feed = 'showing'; run(Cl.PIC_POLL_MS + 10);
+    assert.strictEqual(vis(back), true, 'Unterlage nach der Route'); assert.strictEqual(vis(slot), true, 'Kartenplatz nach der Route'); assert.strictEqual(umap(), 1);
+    assert.strictEqual(k.widgetState().on, true, 'Zusatzanzeigen nach der Route');
+    // auch ohne vorheriges Bild (Route schon beim Hosten): nichts gehalten
+    k.show(false); route = true; feed = 'off'; k.show(true); run(1500);
+    assert.strictEqual(vis(back), false); assert.strictEqual(vis(slot), false);
+    k.close();
+});
 check('Diagnose (seit 1.7.4): Zustände der Ebenen und erste Meldungen der Felder im Log, Endwert nach einer Animation', () => {
     // Endwert: nach dem weichen Zeigen setzt die App u_fade 1 noch einmal selbst (läuft die Animation im Renderer nicht,
     // blieben die Instrumente sonst unsichtbar, während die Bilder schon da sind: so im Auto mit 1.7.3 gesehen)
