@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Baut unsere Fassung von cluster-render und waze-on-cluster und legt sie in tools/ ab (siehe native/README.md).
+# Baut unsere Fassung von cluster-render und waze-on-cluster und legt sie in tools/ ab (siehe docs/m_cluster.md; lokal unter
+# Windows: native/build_wsl.ps1).
 # Braucht git, node und docker (linux/amd64; die Build-Images von upstream: Ubuntu 18.04 wie das Head Unit, Rust).
 # MK_TEST=1: vorher die Tests von cluster-render (im Build-Image).  MK_WORK=<Ordner>: dort arbeiten (sonst temporär).
 set -euo pipefail

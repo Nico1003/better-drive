@@ -656,6 +656,14 @@ selbst, danach in GitHub Desktop „Pull origin“), oder lokal `bash native/bui
 Renderers). Ergebnis: fertige Ordner `tools/cluster-render` und `tools/waze-on-cluster` mit `component.json` ohne
 Bauschritt, Lizenz (GPL-3 bzw. MPL-2.0 wie das Original) und `QUELLE.md`; `mgu-repo.json` führt sie unter `tools`.
 
+**Lokal unter Windows (seit 19.12.2026 eingerichtet):** WSL 2 mit `Ubuntu-24.04` (root, systemd an), darin aus den
+Ubuntu-Quellen Docker Engine (`docker.io`, `docker-buildx`, startet mit WSL), `make` und Node 18 unter `/usr/bin/node`.
+Node 8 in `/usr/local/bin` bleibt für unsere Node-8-Prüfungen; `native/build_wsl.sh` nimmt fürs Bauen das erste Node ab
+10. Aufruf aus PowerShell im Repo: `powershell -File native\build_wsl.ps1` (mit den Tests des Renderers wie die Action,
+`-NoTest` ohne). Arbeitsordner in WSL `/var/tmp/mk-kombi`; die Build-Images bleiben in Docker, darum geht jeder weitere
+Bau schneller als der erste. Danach `tools/` und `mgu-repo.json` prüfen und selbst committen. Nicht gleichzeitig mit
+der Action bauen: die committet `tools/` auf main, ein lokaler Bau ändert dieselben Dateien.
+
 **Einrichten (Cockpit+ ganz entfernen):**
 
 1. Im MGU Store deinstallieren: die App **Cockpit+**, `cockpit-fullview` und die Werkzeuge Cluster-Renderer und
@@ -1308,7 +1316,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/glow.js` | wie stark die Zeichen des Stillstands sind (gleich für Vorschau und Shader) |
 | `apps/m_cluster/emblem.js`, `png.js`, `emblem.png` | Emblem: Lage oben mittig, freie Zonen mit Emblem, PNG-Leser (Node 8, nur zlib); Vorlage für `emblem.png` erzeugt `node kit/tools/m_cluster_emblem.js` |
 | `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Takt der Zeiger, Cut-outs, Waze-Karte (`host`), Zwischenspeicher der Texturen (`FieldCache`), Status |
-| `native/patch_tools.js`, `pins.json`, `build.sh`, `assemble.js` | eigene Werkzeuge: Patch gegen das Original, Stand, Bau (docker), Ablage in `tools/` und `mgu-repo.json`; Workflow `.github/workflows/tools.yml` |
+| `native/patch_tools.js`, `pins.json`, `build.sh`, `assemble.js`, `build_wsl.sh`, `build_wsl.ps1` | eigene Werkzeuge: Patch gegen das Original, Stand, Bau (docker), Ablage in `tools/` und `mgu-repo.json`; Workflow `.github/workflows/tools.yml`; lokal in WSL (`build_wsl.*`) |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
 | `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex), seit 1.9.7 auch als Generator (`logoFramesG`) für Zeitscheiben |
 | `apps/m_cluster/shift.js` | Schaltanzeige (seit 1.8.0): Felder je Drehzahl, Blinken, Lage unter dem Emblem, Farben (gleich für Vorschau und Shader `shader.shiftFragment`) |
